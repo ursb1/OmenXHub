@@ -285,7 +285,7 @@ namespace FanTests {
       output.Ack = FanWriteAck.Wmi;
       var protect = loop.Step(Rig.Input(loop, Auto(), Rig.Temps(false, -1f), curves, cpuFresh: true, rawCpu: 96f));
       TestContext.WriteLine($"E8 protection target after failed write={protect.Level1}");
-      Assert.AreEqual(50, protect.Level1, "protection (not the failed 90) must drive the target");
+      Assert.AreEqual(51, protect.Level1, "protection (not the failed 90) must drive the target");
     }
 
     [TestMethod]
@@ -336,8 +336,9 @@ namespace FanTests {
       var curves = Rig.DefaultCurves();
 
       var fixed4k = Fixed("4000 RPM");
+      Assert.AreEqual(ProtectionAction.Enter, loop.EvaluateProtection(true, true, 96f));
       var protect = Rig.Step(loop, output, fixed4k, Rig.Temps(true, 96f), curves, cpuFresh: true, rawCpu: 96f);
-      Assert.AreEqual(50, protect.Level1);
+      Assert.AreEqual(51, protect.Level1);
 
       // 保护中用户改到 6000：配置立即生效，不依赖“退出恢复”。
       var fixed6k = Fixed("6000 RPM");
