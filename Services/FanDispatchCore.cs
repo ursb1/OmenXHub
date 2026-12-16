@@ -18,9 +18,14 @@ namespace OmenSuperHub.Services {
 
   /// <summary>写入回执判定：WMI 成功或 EC 回退确实成功才算写入成功。</summary>
   internal static class FanWriteAckPolicy {
-    public static FanWriteAck Resolve(bool wmiSucceeded, bool ecAvailable, bool ecSucceeded) {
+    /// <summary>
+    /// EC 回退只能写两路普通档位；清灰逆转字节或第三扇通道无法表达时，
+    /// 即使 EC 写入本身成功也不得报“完整成功”。
+    /// </summary>
+    public static FanWriteAck Resolve(bool wmiSucceeded, bool ecAvailable, bool ecSucceeded,
+        bool requiresFullPayload = false) {
       if (wmiSucceeded) return FanWriteAck.Wmi;
-      if (ecAvailable && ecSucceeded) return FanWriteAck.EcFallback;
+      if (ecAvailable && ecSucceeded && !requiresFullPayload) return FanWriteAck.EcFallback;
       return FanWriteAck.Failed;
     }
   }

@@ -304,7 +304,7 @@ namespace OmenSuperHub {
           Logger.Verbose($"[OmenHardware] WMI SetFanLevel failed, EC fallback: {fanSpeed1}%, {fanSpeed2}%");
           ecOk = Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
         }
-        return Services.FanWriteAckPolicy.Resolve(result != null, ecAvailable, ecOk);
+        return Services.FanWriteAckPolicy.Resolve(result != null, ecAvailable, ecOk, fanClean || fan3);
       }
     }
 

@@ -17,6 +17,8 @@ namespace FanTests {
       Assert.AreEqual(FanWriteAck.EcFallback, FanWriteAckPolicy.Resolve(false, true, true));
       Assert.AreEqual(FanWriteAck.Failed, FanWriteAckPolicy.Resolve(false, true, false));
       Assert.AreEqual(FanWriteAck.Failed, FanWriteAckPolicy.Resolve(false, false, false));
+      Assert.AreEqual(FanWriteAck.Failed, FanWriteAckPolicy.Resolve(false, true, true, requiresFullPayload: true));
+      Assert.AreEqual(FanWriteAck.EcFallback, FanWriteAckPolicy.Resolve(false, true, true, requiresFullPayload: false));
       TestContext.WriteLine("E13 EC fallback false -> Failed");
     }
 
