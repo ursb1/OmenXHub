@@ -67,6 +67,7 @@ PROJECT_SUMMARY.md
 .uploads/
 
 # Dev tools / temp
+.temp/
 clean_oxh.bat
 clean_oxh.txt
 test_chinese.txt
