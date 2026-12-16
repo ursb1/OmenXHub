@@ -46,7 +46,7 @@ namespace FanTests {
       };
     }
 
-    public static FanCurveSnapshot Curves() {
+    public static FanCurveSnapshot DefaultCurves() {
       var c = new FanCurveSnapshot();
       c.Cpu = Curves.CoolDefault();
       c.Gpu = Curves.CoolDefault();
@@ -98,7 +98,7 @@ namespace FanTests {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
       var cfg = Fixed("6000 RPM"); // 关闭监控、固定最高档、无任何缓存
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
       var temps = Rig.Temps(cpuFresh: true, cpu: 96f, gpuPresent: false, fanSync: true);
 
       Assert.AreEqual(ProtectionAction.Enter, loop.EvaluateProtection(true, true, 96f));
@@ -118,7 +118,7 @@ namespace FanTests {
     public void E2_LowDirectWriteDuringProtection_IsRaisedToProtectionFloor() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
       var cfg = Fixed("6000 RPM");
       Rig.Step(loop, output, cfg, Rig.Temps(true, 96f), curves, cpuFresh: true, rawCpu: 96f);
 
@@ -143,7 +143,7 @@ namespace FanTests {
     public void E3_AutoSync_GpuPresentNoData_CpuStillRaises_AndGpuNeverBlocks() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
       var cfg = Auto();
 
       var p60 = Rig.Step(loop, output, cfg, Rig.Temps(true, 60f, gpuPresent: true, gpuFresh: false), curves);
@@ -159,7 +159,7 @@ namespace FanTests {
     public void E4_CpuLoss_DoesNotLowerSpeed_ButHealthyGpuCanRaise() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
       var cfg = Auto();
 
       var both = Rig.Step(loop, output, cfg, Rig.Temps(true, 90f, gpuPresent: true, gpuFresh: true, gpu: 85f), curves);
@@ -188,7 +188,7 @@ namespace FanTests {
     public void E5_Fan3_HotChannelLoss_DoesNotDropToRemainingCoolChannel() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
       curves.Fan3 = Curves.Make((40f, 1500), (60f, 2200), (80f, 3400), (95f, 4800));
       var cfg = Auto();
 
@@ -209,7 +209,7 @@ namespace FanTests {
     public void E6_StaleTick_IsRejected_AndNewModeWins() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
 
       long staleVersion = loop.Version;
       var staleInput = new FanStepInput {
@@ -232,7 +232,7 @@ namespace FanTests {
     public void E7_DustClean_IsExclusive_AndOverheatEndsCleanBeforeProtection() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
 
       Assert.AreEqual(ProtectionAction.Enter, loop.EvaluateProtection(true, true, 96f));
       Assert.AreEqual(-1, loop.TryBeginDustClean(), "protection active must refuse dust clean");
@@ -271,7 +271,7 @@ namespace FanTests {
     public void E8_FailedWrite_IsNotTreatedAsCommittedFloor() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput { Ack = FanWriteAck.Failed };
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
 
       var manual = new FanStepInput {
         Version = loop.Version, NowMs = Rig.NextMs(), Config = Auto(), Curves = curves,
@@ -315,7 +315,7 @@ namespace FanTests {
     public void E10_IrOnlyParticipates_WhenSwitchOnAndFresh() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
 
       var off = new FanControlConfig { Control = "", FanSync = false, UseIr = false };
       var ignored = Rig.Step(loop, output, off,
@@ -333,7 +333,7 @@ namespace FanTests {
     public void E11_ExitProtection_UsesLatestSelection_NotSavedConfig() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
 
       var fixed4k = Fixed("4000 RPM");
       var protect = Rig.Step(loop, output, fixed4k, Rig.Temps(true, 96f), curves, cpuFresh: true, rawCpu: 96f);
@@ -353,7 +353,7 @@ namespace FanTests {
     public void E12_NoTemperatureBranch_CannotBypassArbitration() {
       var loop = new FanControlLoop();
       var output = new RecordingFanOutput();
-      var curves = Rig.Curves();
+      var curves = Rig.DefaultCurves();
       var cfg = Auto();
 
       var cold = Rig.Step(loop, output, cfg, Rig.Temps(false, -1f), curves);

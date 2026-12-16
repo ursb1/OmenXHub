@@ -165,6 +165,7 @@ namespace OmenSuperHub.Services {
     }
 
     static void ComputeAuto(FanStepInput input, FanControlConfig cfg, FanNormalDemand demand) {
+      if (input.Curves.Cpu.Count == 0) return; // 曲线未装载：保持已有输出，绝不写 0
       var d0 = FanTemperaturePolicy.Resolve(0, input.Temps);
       if (d0.CanRaise || d0.CanLower) {
         demand.Usable1 = true;
