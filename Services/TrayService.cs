@@ -487,7 +487,8 @@ namespace OmenSuperHub.Services {
         return;
       }
       bool periodic = FanLoop.ProtectionActive || !FanControlConfig.IsFixedControl(ConfigService.FanControl);
-      fanControlTimer.Change(periodic ? 0 : Timeout.Infinite, periodic ? 1000 : Timeout.Infinite);
+      // 本轮已提交，下一拍从 1s 后开始，避免同一目标连续写两次。
+      fanControlTimer.Change(periodic ? 1000 : Timeout.Infinite, periodic ? 1000 : Timeout.Infinite);
     }
 
     static void UpdateFanDisplay(FanPlan plan) {
@@ -653,6 +654,8 @@ namespace OmenSuperHub.Services {
           var outcome = RunFanRound(manual: false, 0, 0, out FanPlan plan);
           if (outcome == FanCommitOutcome.Failed)
             Logger.Warn("[TrayService] fanControlTimer write failed; previous target kept");
+          else if (outcome == FanCommitOutcome.KeepAlive && plan != null && !plan.Write)
+            Logger.Warn($"[TrayService] fan target held: {plan.Reason}");
           else if (outcome == FanCommitOutcome.Written && plan != null && !plan.DustClean)
             UpdateFanDisplay(plan);
         } catch (Exception ex) {
