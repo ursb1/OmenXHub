@@ -24,8 +24,9 @@ namespace OmenSuperHub.Services {
     static float _cpuTemp = -1;
     public static float CPUTemp { get { lock (_lock) return _cpuTemp; } set { lock (_lock) _cpuTemp = value; } }
     public enum CpuTemperatureSource { None = 0, HWiNFO = 1, LibreHardwareMonitor = 2 }
-    static readonly TemperatureTracker _cpuTracker = new TemperatureTracker(3, 10);
-    static readonly TemperatureTracker _irTracker = new TemperatureTracker(3, 10);
+    // CPU 与 LHM/GPU 同口径：<15°C 视为无效；IR 保留既有 1°C 下界（寒冷环境）。
+    static readonly TemperatureTracker _cpuTracker = new TemperatureTracker(3, 10, 15f, 120f);
+    static readonly TemperatureTracker _irTracker = new TemperatureTracker(3, 10, 1f, 120f);
     static int _cpuTempSource;
     static bool _cpuSmoothed;
     // ponytail: IR(红外)温度 — 经 OMEN WMI 0x23 通道读,参与官方三路风扇 max(cpu,gpu,ir)。

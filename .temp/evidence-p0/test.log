@@ -1,0 +1,18 @@
+  Determining projects to restore...
+  Restored D:\a\OmenXHub\OmenXHub\tools\FanTests\FanTests.csproj (in 7.07 sec).
+D:\a\OmenXHub\OmenXHub\Services\FanControlCore.cs(62,17): warning CS0649: Field 'SmartFanSettings.Idle' is never assigned to, and will always have its default value false [D:\a\OmenXHub\OmenXHub\tools\FanTests\FanTests.csproj]
+  FanTests -> D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll
+Test run for D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll (.NETFramework,Version=v4.8.1)
+VSTest version 17.11.2 (x64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+  Failed C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp [192 ms]
+  Error Message:
+   Assert.IsFalse failed. 
+  Stack Trace:
+     at FanTests.C_TemperatureTests.C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp() in D:\a\OmenXHub\OmenXHub\tools\FanTests\FanControlTests.cs:line 255
+
+Results File: D:\a\OmenXHub\OmenXHub\evidence\fan.trx
+
+Failed!  - Failed:     1, Passed:    30, Skipped:     0, Total:    31, Duration: 718 ms - FanTests.dll (net481)

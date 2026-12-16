@@ -245,14 +245,14 @@ namespace FanTests {
 
     [TestMethod]
     public void C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp() {
-      var tracker = new TemperatureTracker(3, 10);
+      var tracker = new TemperatureTracker(3, 10, 15f, 120f); // CPU 口径
       Assert.IsTrue(tracker.TryPublish(90, HwInfo, 0));
       float bad;
       Assert.IsFalse(tracker.TryPublish(float.NaN, HwInfo, 1000));
       Assert.IsFalse(tracker.TryPublish(float.PositiveInfinity, HwInfo, 1000));
       Assert.IsFalse(tracker.TryPublish(0, HwInfo, 1000));
-      Assert.IsFalse(tracker.TryPublish(14, HwInfo, 1000));
-      Assert.IsFalse(tracker.TryPublish(121, HwInfo, 1000));
+      Assert.IsFalse(tracker.TryPublish(14, HwInfo, 1000), "14C must be below the CPU floor");
+      Assert.IsFalse(tracker.TryPublish(121, HwInfo, 1000), "121C must be above the CPU ceiling");
       Assert.IsTrue(tracker.TryRead(2000, out bad, out FanTempStatus status), "old valid sample is still fresh");
       Assert.AreEqual(FanTempStatus.Fresh, status);
       Assert.AreEqual(90f, bad, 0.001f);

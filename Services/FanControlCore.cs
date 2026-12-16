@@ -59,7 +59,7 @@ namespace OmenSuperHub.Services {
     public float AlphaUp = 0.3f;
     public float AlphaDown = 0.15f;
     public float IdleAlpha = 0.1f;
-    public bool Idle;
+    public bool Idle = false;
     public float Hysteresis = 0.5f;
     public int StepDownRpmPerSecond = 500;
     // 单拍最多承认的降温窗口；休眠/时钟跳变后不得积攒降速额度。
@@ -224,14 +224,19 @@ namespace OmenSuperHub.Services {
     readonly object _sync = new object();
     readonly double _freshSeconds;
     readonly double _holdSeconds;
+    readonly float _minValue;
+    readonly float _maxValue;
     bool _hasValue;
     float _value = -1;
     long _lastMs = long.MinValue;
     int _source;
 
-    public TemperatureTracker(double freshSeconds, double holdSeconds) {
+    public TemperatureTracker(double freshSeconds, double holdSeconds,
+        float minValue = 1f, float maxValue = 120f) {
       _freshSeconds = freshSeconds;
       _holdSeconds = holdSeconds;
+      _minValue = minValue;
+      _maxValue = maxValue;
     }
 
     public double AgeSeconds(long nowMs) {
@@ -243,7 +248,7 @@ namespace OmenSuperHub.Services {
     }
 
     public bool TryPublish(float value, int source, long nowMs) {
-      if (float.IsNaN(value) || float.IsInfinity(value) || value < 1f || value > 120f) return false;
+      if (float.IsNaN(value) || float.IsInfinity(value) || value < _minValue || value > _maxValue) return false;
       lock (_sync) {
         // 低优先级源在高效源仍新鲜时不得抢写；失效后自动接管。
         if (_hasValue && source > _source && AgeSeconds(nowMs) <= _freshSeconds) return false;

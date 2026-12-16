@@ -1,0 +1,334 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="1f2152a2-6995-47cc-ab3b-02c2e21aa36b" name="runneradmin@runnervm97w80 2026-12-16 13:22:41" runUser="runnervm97w80\runneradmin" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-16T13:22:41.8140015+00:00" queuing="2026-12-16T13:22:41.8140016+00:00" start="2026-12-16T13:22:38.5451684+00:00" finish="2026-12-16T13:22:41.9454229+00:00" />
+  <TestSettings name="default" id="47199cee-d1a1-4298-8660-3701ba1d192d">
+    <Deployment runDeploymentRoot="runneradmin_runnervm97w80_2026-12-16_13_22_41" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="5c568a92-b76b-41c0-ba3c-fd34644c4c6d" testId="c95c102d-376b-1ef7-f183-4c0383198d99" testName="B4_DustClean_Adds128AndKeepsThreeBytes" computerName="runnervm97w80" duration="00:00:00.0005830" startTime="2026-12-16T13:22:41.6378319+00:00" endTime="2026-12-16T13:22:41.6398547+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5c568a92-b76b-41c0-ba3c-fd34644c4c6d">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+B4 dust payload=[148,168,158]</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="e1e3cc89-022b-4f6e-a9c2-f18d4a31cf14" testId="4efbf3ff-3a1e-0ce1-d379-58ccdb29a1bb" testName="D3_ProtectedLevel_TakesMaxAndNeverLowersExistingOutput" computerName="runnervm97w80" duration="00:00:00.0002801" startTime="2026-12-16T13:22:41.8623236+00:00" endTime="2026-12-16T13:22:41.8623236+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e1e3cc89-022b-4f6e-a9c2-f18d4a31cf14">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+D3 max(20,50,40)=50, max(52,50,40)=52, max(20,50,60)=60</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="abac342d-bf5a-409f-adff-47b618e8f472" testId="bb8626c7-d6a8-7e4c-5e06-518a6c8e1c88" testName="D4_ExitTarget_AppliesLatestUserSelection" computerName="runnervm97w80" duration="00:00:00.0015287" startTime="2026-12-16T13:22:41.8623236+00:00" endTime="2026-12-16T13:22:41.8643454+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="abac342d-bf5a-409f-adff-47b618e8f472">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+D4 untouched=smart/silent, changed=4000 RPM/cool, user=auto/cool</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="c7359855-e980-4bc6-8ac0-1e31ea1f830c" testId="0fd47cbc-9a2e-a78b-dab5-72075ae58e61" testName="C3_SourcePriority_LowerSourceWinsWhileFresh_LowPriorityTakesOverWhenStale" computerName="runnervm97w80" duration="00:00:00.0015131" startTime="2026-12-16T13:22:41.8491465+00:00" endTime="2026-12-16T13:22:41.8511737+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c7359855-e980-4bc6-8ac0-1e31ea1f830c">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C3 takeover value=80, status=Fresh</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="22f4fd35-bdb3-4615-8d16-7c003a871127" testId="3695db5e-9a02-7827-cc23-87e45471c877" testName="B2_ThreeFanFollow_UsesMeanAndThreeBytes" computerName="runnervm97w80" duration="00:00:00.0002660" startTime="2026-12-16T13:22:41.5825211+00:00" endTime="2026-12-16T13:22:41.5825211+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="22f4fd35-bdb3-4615-8d16-7c003a871127">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+B2 follow payload=[20,40,30]</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="8c181ab9-ee6d-4021-a624-80a57e8acbee" testId="662ccab3-0a6d-e7eb-bae7-fe6cd281d3c8" testName="C4_ColdStart_NoData_DoesNotInventZeroOrGuess" computerName="runnervm97w80" duration="00:00:00.0012512" startTime="2026-12-16T13:22:41.8528084+00:00" endTime="2026-12-16T13:22:41.8532004+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8c181ab9-ee6d-4021-a624-80a57e8acbee">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C4 cold start status=NoData, temp=-1</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="f22633cf-6fbd-4f92-b330-4489d8533df2" testId="fb3d5732-ee12-278a-9bf1-bf307e41a98d" testName="C8_RecoveryAfterLoss_BecomesFreshAgain" computerName="runnervm97w80" duration="00:00:00.0005568" startTime="2026-12-16T13:22:41.8562568+00:00" endTime="2026-12-16T13:22:41.8562568+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f22633cf-6fbd-4f92-b330-4489d8533df2">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C8 recovered value=70, status=Fresh</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="c6a19498-68b8-4d7a-88bb-53572a182d87" testId="345f6565-482f-dce8-002b-2e47447f08e9" testName="A7_WithinHysteresis_KeepsSteppingDownToAcceptedTarget" computerName="runnervm97w80" duration="00:00:00.0005969" startTime="2026-12-16T13:22:41.5764914+00:00" endTime="2026-12-16T13:22:41.5764914+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c6a19498-68b8-4d7a-88bb-53572a182d87">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+A7 first=4500, second=4000</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="ceaca041-6ce5-4b8b-a340-508e466cf35a" testId="6915a8e4-076f-df54-3fe0-677eb9ed878a" testName="C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp" computerName="runnervm97w80" duration="00:00:00.1927458" startTime="2026-12-16T13:22:41.6517301+00:00" endTime="2026-12-16T13:22:41.8450986+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ceaca041-6ce5-4b8b-a340-508e466cf35a">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.IsFalse failed. </Message>
+          <StackTrace>   at FanTests.C_TemperatureTests.C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp() in D:\a\OmenXHub\OmenXHub\tools\FanTests\FanControlTests.cs:line 255&#xD;
+</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="188bb668-e8b2-42f3-bb80-91ecd1dbe58e" testId="765e8b86-2a8c-94bc-2ba4-c1585aa0a6b8" testName="B6_NegativeTarget_ClampsToZero_NotComplement" computerName="runnervm97w80" duration="00:00:00.0002175" startTime="2026-12-16T13:22:41.6398547+00:00" endTime="2026-12-16T13:22:41.6398547+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="188bb668-e8b2-42f3-bb80-91ecd1dbe58e" />
+    <UnitTestResult executionId="a6045d09-36ef-45ea-8aea-43d775ae17ae" testId="c5f5b693-d6a4-9c17-1c4d-2a0697ade241" testName="B1_DualFanPayload_IsTwoBytes" computerName="runnervm97w80" duration="00:00:00.0048733" startTime="2026-12-16T13:22:41.5764914+00:00" endTime="2026-12-16T13:22:41.5825211+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a6045d09-36ef-45ea-8aea-43d775ae17ae">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+B1 dual payload=[20,40]</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="acf4a3c9-4882-4baf-a205-02af7f15576d" testId="532163f8-2c8e-9aca-272c-dac08638d4d0" testName="C6_DiscreteGpuSleep_FallsBackToCpu" computerName="runnervm97w80" duration="00:00:00.0005976" startTime="2026-12-16T13:22:41.8552283+00:00" endTime="2026-12-16T13:22:41.8562568+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="acf4a3c9-4882-4baf-a205-02af7f15576d">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C6 dGPU sleep fan1 status=Fresh, temp=60</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="eb79fe8a-13d1-46b3-be3a-a9d81066d4ad" testId="aed4a72c-a863-82cd-a8a8-61f95e3fd434" testName="B7_Fan3Draft_DoesNotMutateRuntimeMap" computerName="runnervm97w80" duration="00:00:00.0090014" startTime="2026-12-16T13:22:41.6398547+00:00" endTime="2026-12-16T13:22:41.6497009+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="eb79fe8a-13d1-46b3-be3a-a9d81066d4ad">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+B7 default draft points=4</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="a3063ab3-f690-455c-b0ca-e00f259a41dc" testId="61d4d77e-f170-baf3-381f-f4a932ccf0c9" testName="C9_StaleIr_IsIgnoredByFanDecision" computerName="runnervm97w80" duration="00:00:00.0005392" startTime="2026-12-16T13:22:41.8562568+00:00" endTime="2026-12-16T13:22:41.8582792+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a3063ab3-f690-455c-b0ca-e00f259a41dc">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C9 with stale IR temp=60</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="a08aedd3-0d3e-469d-b1ec-6ff56d73d101" testId="b2fa8306-3a11-d9b0-034b-a01e9020601d" testName="A4_ZeroInterval_DoesNotDropImmediately" computerName="runnervm97w80" duration="00:00:00.0006109" startTime="2026-12-16T13:22:41.5724718+00:00" endTime="2026-12-16T13:22:41.5744820+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a08aedd3-0d3e-469d-b1ec-6ff56d73d101">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+A4 zero-dt output=4000</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="69c31b2b-dbd4-47cc-a543-f341de6360c7" testId="9a2439ad-f6d1-2739-5411-4ed131fa3e75" testName="B3_ThreeFanIndependent_ConvertsRpmOnce" computerName="runnervm97w80" duration="00:00:00.0005056" startTime="2026-12-16T13:22:41.6378319+00:00" endTime="2026-12-16T13:22:41.6378319+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="69c31b2b-dbd4-47cc-a543-f341de6360c7">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+B3 rpm=3400, level=34, payload=[20,40,34]</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="e9011352-8a3c-4cbc-971b-d6d022899450" testId="1e4f646e-18ce-01f5-fb28-5358c14e6d95" testName="C5_StaleHighTemp_IsNotCoolingEvidence" computerName="runnervm97w80" duration="00:00:00.0010180" startTime="2026-12-16T13:22:41.8532004+00:00" endTime="2026-12-16T13:22:41.8552283+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e9011352-8a3c-4cbc-971b-d6d022899450">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C5 stale status=SustainedLoss, temp=90</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="bb30ca67-badd-40bc-8766-7f1feae7a7f4" testId="bcd5d915-65f7-f577-3a2c-695fad0488a2" testName="A5_LongGap_DoesNotAccumulateStepDownCredit" computerName="runnervm97w80" duration="00:00:00.0005325" startTime="2026-12-16T13:22:41.5744820+00:00" endTime="2026-12-16T13:22:41.5744820+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bb30ca67-badd-40bc-8766-7f1feae7a7f4">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+A5 after 60s gap=3000</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="15f63f14-cd53-468e-8dd5-de35b2b6caeb" testId="13229448-fff3-8a65-d45d-23aa548cb4cf" testName="C10_HwInfoSingleSource90_ReachesFanDecision" computerName="runnervm97w80" duration="00:00:00.0008253" startTime="2026-12-16T13:22:41.8582792+00:00" endTime="2026-12-16T13:22:41.8582792+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="15f63f14-cd53-468e-8dd5-de35b2b6caeb">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C10 HWiNFO 90C -&gt; fan input 90C, status=Fresh</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="4db012d0-c090-4653-a781-2fca5f24c333" testId="e328c40c-26ff-c9a8-d2ac-3c5551c423c7" testName="D2_DoesNotExitWhileTemperatureIsStale" computerName="runnervm97w80" duration="00:00:00.0001808" startTime="2026-12-16T13:22:41.8623236+00:00" endTime="2026-12-16T13:22:41.8623236+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4db012d0-c090-4653-a781-2fca5f24c333" />
+    <UnitTestResult executionId="87ed4410-623f-4e21-a5aa-fda9bf4c4390" testId="215adfa2-bf52-134a-e5f5-071dc281b88f" testName="A3_DualFans_Share500PerSecondBudget_OrderIndependent" computerName="runnervm97w80" duration="00:00:00.0011215" startTime="2026-12-16T13:22:41.5724718+00:00" endTime="2026-12-16T13:22:41.5724718+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="87ed4410-623f-4e21-a5aa-fda9bf4c4390">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+A3 final fan0=2000, fan1=2000</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="c9eaa255-2060-4758-a750-d29cd5eaada6" testId="6d024761-13fa-047c-3a29-f435b95cd02e" testName="D5_WriteGate_RejectsLateOldCallback" computerName="runnervm97w80" duration="00:00:00.0024086" startTime="2026-12-16T13:22:41.8643454+00:00" endTime="2026-12-16T13:22:41.8663680+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c9eaa255-2060-4758-a750-d29cd5eaada6">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+D5 committed writes=1</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="d692496c-8407-4c05-8cbd-4faf7c0ac606" testId="9d0413fd-b6c7-1a81-fb35-be3da125c1b0" testName="B5_DustClean_UnsupportedSlotWritesNormalValue" computerName="runnervm97w80" duration="00:00:00.0003637" startTime="2026-12-16T13:22:41.6398547+00:00" endTime="2026-12-16T13:22:41.6398547+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d692496c-8407-4c05-8cbd-4faf7c0ac606" />
+    <UnitTestResult executionId="fbaa3183-8031-4d24-9c4e-ca330ccb2f9b" testId="7468f72c-ec11-c234-ecd5-fa95ae553910" testName="B8_PresetSwitch_ReplacesStaleFan3Mapping" computerName="runnervm97w80" duration="00:00:00.0026051" startTime="2026-12-16T13:22:41.6497009+00:00" endTime="2026-12-16T13:22:41.6517301+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="fbaa3183-8031-4d24-9c4e-ca330ccb2f9b">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+B8 keys after replace=2</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="be96d78e-44b1-4ada-b29a-a74c86d5ff2d" testId="53c16f27-28fa-8738-f5f3-1517e179f57a" testName="C7_GpuSampleLoss_IsNotTreatedAsFresh" computerName="runnervm97w80" duration="00:00:00.0003569" startTime="2026-12-16T13:22:41.8562568+00:00" endTime="2026-12-16T13:22:41.8562568+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="be96d78e-44b1-4ada-b29a-a74c86d5ff2d">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C7 gpu loss status=ShortLoss</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="b84b0d84-5f4f-4069-8708-b089edfd4699" testId="db90c2fd-02f8-a075-8e38-695b8d195ff2" testName="C2_Tracker_ShortLossThenSustainedLoss" computerName="runnervm97w80" duration="00:00:00.0029677" startTime="2026-12-16T13:22:41.8450986+00:00" endTime="2026-12-16T13:22:41.8491465+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b84b0d84-5f4f-4069-8708-b089edfd4699">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+C2 short=ShortLoss(90), sustained=SustainedLoss(90)</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="e5039a3b-c9da-45dc-931c-f9e7fb187cd2" testId="7f0d17c5-9d26-a2db-ff09-a92a2c37c574" testName="D1_EntersOnRaw96_RegardlessOfMonitorFanOrFixedMode" computerName="runnervm97w80" duration="00:00:00.0024009" startTime="2026-12-16T13:22:41.8582792+00:00" endTime="2026-12-16T13:22:41.8623236+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e5039a3b-c9da-45dc-931c-f9e7fb187cd2" />
+    <UnitTestResult executionId="c4df901b-e2d6-4758-aa06-9639b672a5df" testId="57972258-06c5-6913-a261-e1af0b0bb3ce" testName="D6_WriteGate_NewVersionCommits" computerName="runnervm97w80" duration="00:00:00.0005959" startTime="2026-12-16T13:22:41.8663680+00:00" endTime="2026-12-16T13:22:41.8704113+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c4df901b-e2d6-4758-aa06-9639b672a5df" />
+    <UnitTestResult executionId="adcfe96c-14fc-4b9b-a9c2-2075346a4001" testId="98c4fb8b-0daf-5b7e-0033-1aecfd3d579e" testName="A6_Hysteresis_DoesNotMoveReferenceEveryTick" computerName="runnervm97w80" duration="00:00:00.0004929" startTime="2026-12-16T13:22:41.5744820+00:00" endTime="2026-12-16T13:22:41.5764914+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="adcfe96c-14fc-4b9b-a9c2-2075346a4001" />
+    <UnitTestResult executionId="afad459a-1e5e-4cd1-a810-d6795973f985" testId="08ee0c45-9c8f-a433-112f-30fb2b346f0a" testName="A1_Ramp50To95_ReachesAbout5000_NotStuckAt2800" computerName="runnervm97w80" duration="00:00:00.0259595" startTime="2026-12-16T13:22:41.1522900+00:00" endTime="2026-12-16T13:22:41.5585707+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="afad459a-1e5e-4cd1-a810-d6795973f985">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+A1 samples: 0s=2800, 60s=3176, 120s=4312, 180s=5088</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="076ffd17-6bc6-46dc-8593-9022f29d9c79" testId="172b528a-717e-8701-59ac-ad7bdb1b61b4" testName="A2_ConstantTemperature_ConvergesDownToTarget" computerName="runnervm97w80" duration="00:00:00.0014470" startTime="2026-12-16T13:22:41.5706538+00:00" endTime="2026-12-16T13:22:41.5724718+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="076ffd17-6bc6-46dc-8593-9022f29d9c79">
+      <Output>
+        <StdOut>TestContext Messages:&#xD;
+A2 start=5000, final=2608</StdOut>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="A2_ConstantTemperature_ConvergesDownToTarget" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="172b528a-717e-8701-59ac-ad7bdb1b61b4">
+      <Execution id="076ffd17-6bc6-46dc-8593-9022f29d9c79" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A2_ConstantTemperature_ConvergesDownToTarget" />
+    </UnitTest>
+    <UnitTest name="B5_DustClean_UnsupportedSlotWritesNormalValue" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="9d0413fd-b6c7-1a81-fb35-be3da125c1b0">
+      <Execution id="d692496c-8407-4c05-8cbd-4faf7c0ac606" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B5_DustClean_UnsupportedSlotWritesNormalValue" />
+    </UnitTest>
+    <UnitTest name="D1_EntersOnRaw96_RegardlessOfMonitorFanOrFixedMode" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="7f0d17c5-9d26-a2db-ff09-a92a2c37c574">
+      <Execution id="e5039a3b-c9da-45dc-931c-f9e7fb187cd2" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.D_ProtectionTests" name="D1_EntersOnRaw96_RegardlessOfMonitorFanOrFixedMode" />
+    </UnitTest>
+    <UnitTest name="A3_DualFans_Share500PerSecondBudget_OrderIndependent" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="215adfa2-bf52-134a-e5f5-071dc281b88f">
+      <Execution id="87ed4410-623f-4e21-a5aa-fda9bf4c4390" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A3_DualFans_Share500PerSecondBudget_OrderIndependent" />
+    </UnitTest>
+    <UnitTest name="B3_ThreeFanIndependent_ConvertsRpmOnce" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="9a2439ad-f6d1-2739-5411-4ed131fa3e75">
+      <Execution id="69c31b2b-dbd4-47cc-a543-f341de6360c7" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B3_ThreeFanIndependent_ConvertsRpmOnce" />
+    </UnitTest>
+    <UnitTest name="D6_WriteGate_NewVersionCommits" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="57972258-06c5-6913-a261-e1af0b0bb3ce">
+      <Execution id="c4df901b-e2d6-4758-aa06-9639b672a5df" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.D_ProtectionTests" name="D6_WriteGate_NewVersionCommits" />
+    </UnitTest>
+    <UnitTest name="A5_LongGap_DoesNotAccumulateStepDownCredit" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="bcd5d915-65f7-f577-3a2c-695fad0488a2">
+      <Execution id="bb30ca67-badd-40bc-8766-7f1feae7a7f4" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A5_LongGap_DoesNotAccumulateStepDownCredit" />
+    </UnitTest>
+    <UnitTest name="C7_GpuSampleLoss_IsNotTreatedAsFresh" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="53c16f27-28fa-8738-f5f3-1517e179f57a">
+      <Execution id="be96d78e-44b1-4ada-b29a-a74c86d5ff2d" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C7_GpuSampleLoss_IsNotTreatedAsFresh" />
+    </UnitTest>
+    <UnitTest name="B7_Fan3Draft_DoesNotMutateRuntimeMap" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="aed4a72c-a863-82cd-a8a8-61f95e3fd434">
+      <Execution id="eb79fe8a-13d1-46b3-be3a-a9d81066d4ad" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B7_Fan3Draft_DoesNotMutateRuntimeMap" />
+    </UnitTest>
+    <UnitTest name="C6_DiscreteGpuSleep_FallsBackToCpu" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="532163f8-2c8e-9aca-272c-dac08638d4d0">
+      <Execution id="acf4a3c9-4882-4baf-a205-02af7f15576d" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C6_DiscreteGpuSleep_FallsBackToCpu" />
+    </UnitTest>
+    <UnitTest name="C4_ColdStart_NoData_DoesNotInventZeroOrGuess" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="662ccab3-0a6d-e7eb-bae7-fe6cd281d3c8">
+      <Execution id="8c181ab9-ee6d-4021-a624-80a57e8acbee" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C4_ColdStart_NoData_DoesNotInventZeroOrGuess" />
+    </UnitTest>
+    <UnitTest name="C8_RecoveryAfterLoss_BecomesFreshAgain" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="fb3d5732-ee12-278a-9bf1-bf307e41a98d">
+      <Execution id="f22633cf-6fbd-4f92-b330-4489d8533df2" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C8_RecoveryAfterLoss_BecomesFreshAgain" />
+    </UnitTest>
+    <UnitTest name="C5_StaleHighTemp_IsNotCoolingEvidence" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="1e4f646e-18ce-01f5-fb28-5358c14e6d95">
+      <Execution id="e9011352-8a3c-4cbc-971b-d6d022899450" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C5_StaleHighTemp_IsNotCoolingEvidence" />
+    </UnitTest>
+    <UnitTest name="A1_Ramp50To95_ReachesAbout5000_NotStuckAt2800" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="08ee0c45-9c8f-a433-112f-30fb2b346f0a">
+      <Execution id="afad459a-1e5e-4cd1-a810-d6795973f985" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A1_Ramp50To95_ReachesAbout5000_NotStuckAt2800" />
+    </UnitTest>
+    <UnitTest name="A7_WithinHysteresis_KeepsSteppingDownToAcceptedTarget" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="345f6565-482f-dce8-002b-2e47447f08e9">
+      <Execution id="c6a19498-68b8-4d7a-88bb-53572a182d87" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A7_WithinHysteresis_KeepsSteppingDownToAcceptedTarget" />
+    </UnitTest>
+    <UnitTest name="A6_Hysteresis_DoesNotMoveReferenceEveryTick" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="98c4fb8b-0daf-5b7e-0033-1aecfd3d579e">
+      <Execution id="adcfe96c-14fc-4b9b-a9c2-2075346a4001" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A6_Hysteresis_DoesNotMoveReferenceEveryTick" />
+    </UnitTest>
+    <UnitTest name="C2_Tracker_ShortLossThenSustainedLoss" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="db90c2fd-02f8-a075-8e38-695b8d195ff2">
+      <Execution id="b84b0d84-5f4f-4069-8708-b089edfd4699" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C2_Tracker_ShortLossThenSustainedLoss" />
+    </UnitTest>
+    <UnitTest name="C3_SourcePriority_LowerSourceWinsWhileFresh_LowPriorityTakesOverWhenStale" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="0fd47cbc-9a2e-a78b-dab5-72075ae58e61">
+      <Execution id="c7359855-e980-4bc6-8ac0-1e31ea1f830c" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C3_SourcePriority_LowerSourceWinsWhileFresh_LowPriorityTakesOverWhenStale" />
+    </UnitTest>
+    <UnitTest name="D2_DoesNotExitWhileTemperatureIsStale" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="e328c40c-26ff-c9a8-d2ac-3c5551c423c7">
+      <Execution id="4db012d0-c090-4653-a781-2fca5f24c333" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.D_ProtectionTests" name="D2_DoesNotExitWhileTemperatureIsStale" />
+    </UnitTest>
+    <UnitTest name="D5_WriteGate_RejectsLateOldCallback" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="6d024761-13fa-047c-3a29-f435b95cd02e">
+      <Execution id="c9eaa255-2060-4758-a750-d29cd5eaada6" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.D_ProtectionTests" name="D5_WriteGate_RejectsLateOldCallback" />
+    </UnitTest>
+    <UnitTest name="D4_ExitTarget_AppliesLatestUserSelection" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="bb8626c7-d6a8-7e4c-5e06-518a6c8e1c88">
+      <Execution id="abac342d-bf5a-409f-adff-47b618e8f472" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.D_ProtectionTests" name="D4_ExitTarget_AppliesLatestUserSelection" />
+    </UnitTest>
+    <UnitTest name="D3_ProtectedLevel_TakesMaxAndNeverLowersExistingOutput" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="4efbf3ff-3a1e-0ce1-d379-58ccdb29a1bb">
+      <Execution id="e1e3cc89-022b-4f6e-a9c2-f18d4a31cf14" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.D_ProtectionTests" name="D3_ProtectedLevel_TakesMaxAndNeverLowersExistingOutput" />
+    </UnitTest>
+    <UnitTest name="B8_PresetSwitch_ReplacesStaleFan3Mapping" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="7468f72c-ec11-c234-ecd5-fa95ae553910">
+      <Execution id="fbaa3183-8031-4d24-9c4e-ca330ccb2f9b" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B8_PresetSwitch_ReplacesStaleFan3Mapping" />
+    </UnitTest>
+    <UnitTest name="B1_DualFanPayload_IsTwoBytes" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="c5f5b693-d6a4-9c17-1c4d-2a0697ade241">
+      <Execution id="a6045d09-36ef-45ea-8aea-43d775ae17ae" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B1_DualFanPayload_IsTwoBytes" />
+    </UnitTest>
+    <UnitTest name="C9_StaleIr_IsIgnoredByFanDecision" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="61d4d77e-f170-baf3-381f-f4a932ccf0c9">
+      <Execution id="a3063ab3-f690-455c-b0ca-e00f259a41dc" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C9_StaleIr_IsIgnoredByFanDecision" />
+    </UnitTest>
+    <UnitTest name="B2_ThreeFanFollow_UsesMeanAndThreeBytes" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="3695db5e-9a02-7827-cc23-87e45471c877">
+      <Execution id="22f4fd35-bdb3-4615-8d16-7c003a871127" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B2_ThreeFanFollow_UsesMeanAndThreeBytes" />
+    </UnitTest>
+    <UnitTest name="C10_HwInfoSingleSource90_ReachesFanDecision" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="13229448-fff3-8a65-d45d-23aa548cb4cf">
+      <Execution id="15f63f14-cd53-468e-8dd5-de35b2b6caeb" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C10_HwInfoSingleSource90_ReachesFanDecision" />
+    </UnitTest>
+    <UnitTest name="B4_DustClean_Adds128AndKeepsThreeBytes" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="c95c102d-376b-1ef7-f183-4c0383198d99">
+      <Execution id="5c568a92-b76b-41c0-ba3c-fd34644c4c6d" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B4_DustClean_Adds128AndKeepsThreeBytes" />
+    </UnitTest>
+    <UnitTest name="A4_ZeroInterval_DoesNotDropImmediately" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="b2fa8306-3a11-d9b0-034b-a01e9020601d">
+      <Execution id="a08aedd3-0d3e-469d-b1ec-6ff56d73d101" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.A_SmartFanTests" name="A4_ZeroInterval_DoesNotDropImmediately" />
+    </UnitTest>
+    <UnitTest name="B6_NegativeTarget_ClampsToZero_NotComplement" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="765e8b86-2a8c-94bc-2ba4-c1585aa0a6b8">
+      <Execution id="188bb668-e8b2-42f3-bb80-91ecd1dbe58e" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.B_FanPayloadTests" name="B6_NegativeTarget_ClampsToZero_NotComplement" />
+    </UnitTest>
+    <UnitTest name="C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp" storage="d:\a\omenxhub\omenxhub\tools\fantests\bin\x64\release\net481\fantests.dll" id="6915a8e4-076f-df54-3fe0-677eb9ed878a">
+      <Execution id="ceaca041-6ce5-4b8b-a340-508e466cf35a" />
+      <TestMethod codeBase="D:\a\OmenXHub\OmenXHub\tools\FanTests\bin\x64\Release\net481\FanTests.dll" adapterTypeName="executor://mstestadapter/v2" className="FanTests.C_TemperatureTests" name="C1_TrackerRejectsInvalidValues_WithoutRefreshingTimestamp" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="c95c102d-376b-1ef7-f183-4c0383198d99" executionId="5c568a92-b76b-41c0-ba3c-fd34644c4c6d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4efbf3ff-3a1e-0ce1-d379-58ccdb29a1bb" executionId="e1e3cc89-022b-4f6e-a9c2-f18d4a31cf14" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bb8626c7-d6a8-7e4c-5e06-518a6c8e1c88" executionId="abac342d-bf5a-409f-adff-47b618e8f472" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0fd47cbc-9a2e-a78b-dab5-72075ae58e61" executionId="c7359855-e980-4bc6-8ac0-1e31ea1f830c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3695db5e-9a02-7827-cc23-87e45471c877" executionId="22f4fd35-bdb3-4615-8d16-7c003a871127" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="662ccab3-0a6d-e7eb-bae7-fe6cd281d3c8" executionId="8c181ab9-ee6d-4021-a624-80a57e8acbee" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="fb3d5732-ee12-278a-9bf1-bf307e41a98d" executionId="f22633cf-6fbd-4f92-b330-4489d8533df2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="345f6565-482f-dce8-002b-2e47447f08e9" executionId="c6a19498-68b8-4d7a-88bb-53572a182d87" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6915a8e4-076f-df54-3fe0-677eb9ed878a" executionId="ceaca041-6ce5-4b8b-a340-508e466cf35a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="765e8b86-2a8c-94bc-2ba4-c1585aa0a6b8" executionId="188bb668-e8b2-42f3-bb80-91ecd1dbe58e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c5f5b693-d6a4-9c17-1c4d-2a0697ade241" executionId="a6045d09-36ef-45ea-8aea-43d775ae17ae" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="532163f8-2c8e-9aca-272c-dac08638d4d0" executionId="acf4a3c9-4882-4baf-a205-02af7f15576d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="aed4a72c-a863-82cd-a8a8-61f95e3fd434" executionId="eb79fe8a-13d1-46b3-be3a-a9d81066d4ad" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="61d4d77e-f170-baf3-381f-f4a932ccf0c9" executionId="a3063ab3-f690-455c-b0ca-e00f259a41dc" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="b2fa8306-3a11-d9b0-034b-a01e9020601d" executionId="a08aedd3-0d3e-469d-b1ec-6ff56d73d101" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9a2439ad-f6d1-2739-5411-4ed131fa3e75" executionId="69c31b2b-dbd4-47cc-a543-f341de6360c7" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1e4f646e-18ce-01f5-fb28-5358c14e6d95" executionId="e9011352-8a3c-4cbc-971b-d6d022899450" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bcd5d915-65f7-f577-3a2c-695fad0488a2" executionId="bb30ca67-badd-40bc-8766-7f1feae7a7f4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="13229448-fff3-8a65-d45d-23aa548cb4cf" executionId="15f63f14-cd53-468e-8dd5-de35b2b6caeb" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="e328c40c-26ff-c9a8-d2ac-3c5551c423c7" executionId="4db012d0-c090-4653-a781-2fca5f24c333" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="215adfa2-bf52-134a-e5f5-071dc281b88f" executionId="87ed4410-623f-4e21-a5aa-fda9bf4c4390" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6d024761-13fa-047c-3a29-f435b95cd02e" executionId="c9eaa255-2060-4758-a750-d29cd5eaada6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9d0413fd-b6c7-1a81-fb35-be3da125c1b0" executionId="d692496c-8407-4c05-8cbd-4faf7c0ac606" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7468f72c-ec11-c234-ecd5-fa95ae553910" executionId="fbaa3183-8031-4d24-9c4e-ca330ccb2f9b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="53c16f27-28fa-8738-f5f3-1517e179f57a" executionId="be96d78e-44b1-4ada-b29a-a74c86d5ff2d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="db90c2fd-02f8-a075-8e38-695b8d195ff2" executionId="b84b0d84-5f4f-4069-8708-b089edfd4699" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7f0d17c5-9d26-a2db-ff09-a92a2c37c574" executionId="e5039a3b-c9da-45dc-931c-f9e7fb187cd2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="57972258-06c5-6913-a261-e1af0b0bb3ce" executionId="c4df901b-e2d6-4758-aa06-9639b672a5df" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="98c4fb8b-0daf-5b7e-0033-1aecfd3d579e" executionId="adcfe96c-14fc-4b9b-a9c2-2075346a4001" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="08ee0c45-9c8f-a433-112f-30fb2b346f0a" executionId="afad459a-1e5e-4cd1-a810-d6795973f985" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="172b528a-717e-8701-59ac-ad7bdb1b61b4" executionId="076ffd17-6bc6-46dc-8593-9022f29d9c79" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="31" executed="31" passed="30" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+  </ResultSummary>
+</TestRun>
