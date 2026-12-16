@@ -378,9 +378,11 @@ namespace OmenSuperHub.Services {
         if (param.speed1 < 0 || param.speed1 > 100 || param.speed2 < 0 || param.speed2 > 100)
           return (400, MakeError("speed1 and speed2 must be between 0 and 100"));
 
-        TrayService.BumpFanWriteVersion();
-        OmenHardware.SetFanLevel(param.speed1, param.speed2, fan3: OmenHardware.IsThreeFan());
-        Logger.Info($"API: SetFanLevel({param.speed1}, {param.speed2})");
+        // 直写也经过统一仲裁：保护中不会被低档覆盖，失联时不低于已提交档位。
+        bool written = TrayService.ApplyManualFanLevels(param.speed1, param.speed2);
+        Logger.Info($"API: SetFanLevel({param.speed1}, {param.speed2}) => {written}");
+        if (!written)
+          return (409, MakeError("fan write rejected or failed (protection/dust-clean/no-target)"));
         return (200, "{\"success\":true,\"message\":\"Fan speed updated\"}");
       } catch (Exception ex) {
         Logger.Error($"HandleSetFanSpeed error: {ex.Message}");
@@ -645,6 +647,7 @@ namespace OmenSuperHub.Services {
         FanService.SaveCustomCurve(points);
         FanService.ApplyCustomCurve(points);
         FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
+        TrayService.ApplyFanSelection();
         Logger.Info($"API: SetFanCurve with {points.Count} points");
         return (200, "{\"success\":true,\"message\":\"Fan curve updated\"}");
       } catch (Exception ex) { Logger.Error($"HandleSetFanCurve: {ex.Message}"); return (500, MakeError(ex.Message)); }
@@ -669,38 +672,30 @@ namespace OmenSuperHub.Services {
 
     private static (int code, string body) HandleSetFanClean(HttpListenerRequest req) {
       try {
-        System.Threading.CancellationToken token;
+        System.Threading.CancellationToken cancelToken;
         // ponytail: lock 串行化 CTS 换页 —— 旧实现两个并发 HTTP 线程同过 null 检查后,
         // 后跑的对已 Dispose 实例 Cancel 抛 ObjectDisposedException(整段 500)。
         lock (_fanCleanLock) {
           try { _fanCleanCts?.Cancel(); } catch { }
           _fanCleanCts?.Dispose();
           _fanCleanCts = new System.Threading.CancellationTokenSource();
-          token = _fanCleanCts.Token;
+          cancelToken = _fanCleanCts.Token;
         }
+        int dustToken = TrayService.TryBeginFanDustClean();
+        if (dustToken < 0)
+          return (409, MakeError("fan clean rejected: high-temperature protection active or clean already running"));
         System.Threading.Tasks.Task.Run(async () => {
-          // 照 FanPage 标准路径:暂停 1s 心跳(否则每秒正常转速写覆盖 +128 逆转字节,
-          // 30s 清灰里两者打架),载荷 (0,0)+fanClean 与 UI 一致,三扇机第 3 扇参与。
-          // 版本递增使在途旧 tick 无法在清灰窗口内提交。
-          TrayService.BumpFanWriteVersion();
-          TrayService.fanControlTimer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+          // 清灰为独占窗口，逆转载荷经统一提交；过热时由保护登记中止。
           try {
-            OmenHardware.SetFanLevel(0, 0, OmenHardware.IsThreeFan(), true);
-            await System.Threading.Tasks.Task.Delay(30000, token);
+            TrayService.WriteFanDustCleanLevels();
+            await System.Threading.Tasks.Task.Delay(30000, cancelToken);
           } catch (OperationCanceledException) {
             // Expected during shutdown or new fan clean request
           } catch (Exception ex) {
             Logger.Error($"FanClean error: {ex.Message}");
           } finally {
-            // 被新请求取代时不恢复 —— 新任务自己的窗口不能被子节点的 {0,0}+重启心跳中止。
-            if (!token.IsCancellationRequested) {
-              try { OmenHardware.SetFanLevel(0, 0); } catch { }
-              TrayService.BumpFanWriteVersion();
-              TrayService.fanControlTimer?.Change(0, 1000);
-              Logger.Info("API: Fan clean completed/restored");
-            } else {
-              Logger.Info("API: Fan clean superseded by new request");
-            }
+            TrayService.EndFanDustClean(dustToken);
+            Logger.Info("API: Fan clean completed/restored");
           }
         });
         Logger.Info("API: Fan clean started (30s)");

@@ -13,6 +13,7 @@
   <!-- 直接编译生产核心源文件：测试与生产共用同一实现，不复制算法。 -->
   <ItemGroup>
     <Compile Include="..\..\Services\FanControlCore.cs" Link="Production\FanControlCore.cs" />
+    <Compile Include="..\..\Services\FanDispatchCore.cs" Link="Production\FanDispatchCore.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -189,6 +189,7 @@ namespace OmenSuperHub.Services {
     static DateTime _lastGpuTempSampleUtc = DateTime.MinValue;
     static DateTime _lastGpuPowerSampleUtc = DateTime.MinValue;
     static GpuTemperatureSource _gpuTempSource;
+    static bool _gpuSmoothed;
     static string _lastResolvedGpuId;
     public static bool GpuTargetAvailable { get; private set; }
     public static bool GpuTempFresh => DateTime.UtcNow - _lastGpuTempSampleUtc <= TimeSpan.FromSeconds(3);
@@ -199,8 +200,11 @@ namespace OmenSuperHub.Services {
       if (float.IsNaN(value) || float.IsInfinity(value) || value < 15 || value > 120) return false;
       // 高优先级源新鲜时拒绝低优先级抢写；失效 3s 后下一级可自动接管。
       if (source < _gpuTempSource && GpuTempFresh) return false;
+      bool sourceChanged = source != _gpuTempSource || !_gpuSmoothed;
       _rawGpuTemp = value;
-      GPUTemp = value * RespondSpeed + GPUTemp * (1.0f - RespondSpeed);
+      // 切源时重置平滑值，避免混合两个来源的历史样本。
+      GPUTemp = sourceChanged ? value : value * RespondSpeed + GPUTemp * (1.0f - RespondSpeed);
+      _gpuSmoothed = true;
       _lastGpuTempSampleUtc = DateTime.UtcNow;
       _gpuTempSource = source;
       return true;
@@ -225,6 +229,7 @@ namespace OmenSuperHub.Services {
       _lastGpuTempSampleUtc = DateTime.MinValue;
       _lastGpuPowerSampleUtc = DateTime.MinValue;
       _gpuTempSource = GpuTemperatureSource.None;
+      _gpuSmoothed = false;
       GpuTargetAvailable = false;
       GPUUsage = 0;
       GPUClock = 0;

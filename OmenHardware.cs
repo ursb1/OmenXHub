@@ -271,10 +271,17 @@ namespace OmenSuperHub {
       SetFanLevelInternal(fanSpeed1, fanSpeed2, fanSpeed3, false, threeFanChannels);
     }
 
+    /// <summary>带写入回执的入口：WMI 成功 / EC 回退成功 / 都失败。</summary>
+    public static Services.FanWriteAck SetFanLevelAck(int fanSpeed1, int fanSpeed2, int? fanSpeed3,
+        bool threeFanChannels, bool dustClean) {
+      return SetFanLevelInternal(fanSpeed1, fanSpeed2, fanSpeed3, dustClean, threeFanChannels);
+    }
+
     // EC 档位钳位已下沉到 FanLevelEncoder.ClampLevel（负值 → 0，绝不补码成 0xFF）。
     static readonly object _fanWriteSync = new object();
 
-    static void SetFanLevelInternal(int fanSpeed1, int fanSpeed2, int? fanSpeed3, bool fanClean, bool fan3) {
+    static Services.FanWriteAck SetFanLevelInternal(int fanSpeed1, int fanSpeed2, int? fanSpeed3,
+        bool fanClean, bool fan3) {
       byte[] data;
       if (fanClean) {
         GetFanType(out var types, out var capabilities);
@@ -291,10 +298,13 @@ namespace OmenSuperHub {
         // ponytail: 暗影精灵 6 等老机型 WMI BIOS 可能失败,失败时降级到 EC 直接读写
         // (需 PawnIO 驱动; 参考 OmenMon 项目的 EC 寄存器表)
         var result = SendOmenBiosWmi(0x2E, data, 0);
-        if (result == null && Services.EcFanService.IsAvailable) {
+        if (result != null) return Services.FanWriteAck.Wmi;
+        if (Services.EcFanService.IsAvailable) {
           Logger.Verbose($"[OmenHardware] WMI SetFanLevel failed, EC fallback: {fanSpeed1}%, {fanSpeed2}%");
           Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
+          return Services.FanWriteAck.EcFallback;
         }
+        return Services.FanWriteAck.Failed;
       }
     }
 

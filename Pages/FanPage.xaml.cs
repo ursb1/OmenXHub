@@ -292,7 +292,7 @@ namespace OmenSuperHub.Pages {
 
     void FanMode_SelectionChanged(object s, SelectionChangedEventArgs e) {
       if (_loading) return;
-      // 用户切换模式时作废旧 tick，但保护状态继续生效（退出时应用最新选择）。
+      // 先递增版本再发布新配置：在途旧 tick 不得跨版本提交。
       TrayService.NotifyFanConfigChanged();
       int mode = FanModeCombo.SelectedIndex;
       if (mode == 0) {
@@ -320,70 +320,47 @@ namespace OmenSuperHub.Pages {
         }
         FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
         LoadPresetCurvePoints(_currentPresetKey);
-        SetMaxFanSpeedOff();
-        TrayService.fanControlTimer?.Change(0, 1000);
-} else if (mode == 4) {
-      // ponytail: parse existing FanControl for the current manual RPM instead of
-      // hardcoding 2500 — otherwise switching back to manual mode always resets
-      // the slider to 2500, regardless of what the user set before or what the
-      // current preset stores.
-      int rpm = FanService.ParseFanRpm(ConfigService.FanControl);
-      ConfigService.FanControl = rpm + " RPM";
-      SetMaxFanSpeedOff();
-      if (!TrayService.AutoProtectActive)
-        TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-      _initRpm = rpm;
-    }
-    _loading = true;
-    if (_initRpm > 0) {
-      FanRpmSlider.Value = _initRpm;
-      _initRpm = 0;
-    }
-    UpdateFanModeUI();
-    _loading = false;
-    ConfigService.Save("FanControl");
-    ConfigService.Save("FanTable");
-      // ponytail: fan mode switch applies immediately — no BeginInvoke deferral.
-      // The old code deferred LoadFanConfig/SetMaxFanSpeedOff/timer-Change to
-      // Dispatcher.Background, which meant the first tick after a mode switch had
-      // no map loaded yet, and the timer's "fanSpeedNow hasn't changed" guard
-      // silently skipped SetFanLevel.  Switching fan modes appeared to have no
-      // effect until the next preset switch kicked ApplyPresetHardware.
+      } else if (mode == 4) {
+        // ponytail: parse existing FanControl for the current manual RPM instead of
+        // hardcoding 2500 — otherwise switching back to manual mode always resets
+        // the slider to 2500, regardless of what the user set before or what the
+        // current preset stores.
+        int rpm = FanService.ParseFanRpm(ConfigService.FanControl);
+        ConfigService.FanControl = rpm + " RPM";
+        _initRpm = rpm;
+      }
+      _loading = true;
+      if (_initRpm > 0) {
+        FanRpmSlider.Value = _initRpm;
+        _initRpm = 0;
+      }
+      UpdateFanModeUI();
+      _loading = false;
+      ConfigService.Save("FanControl");
+      ConfigService.Save("FanTable");
+      // 模式切换只改配置与曲线，硬件下发统一走 ApplyFanSelection：
+      // 保护期间仍取 max，心跳/固定档切换不会产生低档瞬写。
       if (mode == 0) {
         Views.OsdWindow.ShowFanModeOsd("silent");
         FanService.LoadFanConfig("silent.txt");
-        SetMaxFanSpeedOff();
-        TrayService.fanControlTimer?.Change(0, 1000);
       } else if (mode == 1) {
         Views.OsdWindow.ShowFanModeOsd("cool");
         FanService.LoadFanConfig("cool.txt");
-        SetMaxFanSpeedOff();
-        TrayService.fanControlTimer?.Change(0, 1000);
       } else if (mode == 2) {
         Views.OsdWindow.ShowFanModeOsd("balanced");
         FanService.LoadFanConfig("balanced.txt");
-        SetMaxFanSpeedOff();
-        TrayService.fanControlTimer?.Change(0, 1000);
       } else if (mode == 3) {
         Views.OsdWindow.ShowFanModeOsd("smart");
-        SetMaxFanSpeedOff();
         // ponytail: fan3 tab 激活时 _curvePoints 是 fan3 快照,不得喂给 ApplyCustomCurve ——
         // CPU/GPU 查表已由上方 LoadPresetCurvePoints→ApplyPresetCurve 写好,仅非 fan3 时重放。
         if (!_fan3CurveActive) {
           FanService.ApplyCustomCurve(_curvePoints);
           if (_curvePointsGPU != null) FanService.ApplyCustomCurveGPU(_curvePointsGPU);
         }
-        TrayService.fanControlTimer?.Change(0, 1000);
       } else if (mode == 4) {
         Views.OsdWindow.ShowFanModeOsd(ConfigService.FanControl);
-        int rpm = FanService.ParseFanRpm(ConfigService.FanControl);
-        if (!TrayService.AutoProtectActive) {
-          // 保护期间保留心跳，由下一次保护写入取 max，禁止这里直接把高转速降下来。
-          TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-          SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
-          SetFanLevel(rpm / 100, rpm / 100, fan3: OmenHardware.IsThreeFan());
-        }
       }
+      TrayService.ApplyFanSelection();
       // ponytail: 内置预设的风扇档(含手动/固定 RPM)是临时绑定,不持久化到预设子键——
       // 切走/重启回到预设 FanTable 默认(Extreme=cool/GpuPriority=balanced/LightUse=silent)。
       // 只有自定义预设才完整绑定并保存风扇配置(SaveCustomPreset 写 JSON)。
@@ -480,11 +457,10 @@ namespace OmenSuperHub.Pages {
       if (item == null) { _loading = false; return; }
       int rpm = (int)item.Tag;
       FanRpmSlider.Value = rpm;
-      SetMaxFanSpeedOff();
-      SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
-      SetFanLevel(rpm / 100, rpm / 100, fan3: OmenHardware.IsThreeFan());
+      TrayService.NotifyFanConfigChanged();
       ConfigService.FanControl = rpm + " RPM";
       ConfigService.Save("FanControl");
+      TrayService.ApplyFanSelection();
       // ponytail: 内置预设的手动 RPM 不持久化到预设子键(临时绑定,切走/重启回 FanTable 默认);
       // 仅自定义预设完整绑定风扇配置。
       if (PresetManager.IsCustom(ConfigService.Preset)) {
@@ -500,11 +476,10 @@ namespace OmenSuperHub.Pages {
       double? val = FanRpmNum.Value;
       if (val == null || val < 500 || val > 6000) { _loading = false; return; }
       int rpm = (int)val;
-      SetMaxFanSpeedOff();
-      SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
-      SetFanLevel(rpm / 100, rpm / 100, fan3: OmenHardware.IsThreeFan());
+      TrayService.NotifyFanConfigChanged();
       ConfigService.FanControl = rpm + " RPM";
       ConfigService.Save("FanControl");
+      TrayService.ApplyFanSelection();
       SelectComboItem(FanRpmCombo, rpm + " RPM");
       // ponytail: 与 FanRpmCombo_SelectionChanged 一致 —— 内置预设手动不持久化,仅自定义预设绑定。
       if (PresetManager.IsCustom(ConfigService.Preset)) {
@@ -915,45 +890,39 @@ namespace OmenSuperHub.Pages {
     }
 
     void CleanCreekBtn_Click(object sender, RoutedEventArgs e) {
-      if (OmenHardware.IsLegacyCleanCreekSupported()) {
-        if (DialogHelper.OkCancel(Strings.CleanCreekConfirmMessage, Strings.CleanCreekTitle)) {
-          System.Threading.Tasks.Task.Run(async () => {
-            // R15/BUG-R15-2: 对照下方标准路径 —— 旧实现无 try/finally,倒计时/WMI 任一步抛
-            // 异常(未观察任务异常被静默吞)→ SetLegacyCleanCreek(false) 永不执行,风扇停在
-            // 逆转状态。finally 兜底恢复,恢复本身再防抛。
-            TrayService.BumpFanWriteVersion();
-            TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-            try {
-              OmenHardware.SetLegacyCleanCreek(true);
-              await RunDustCleaningCountdownAsync();
-            } finally {
-              try { OmenHardware.SetLegacyCleanCreek(false); } catch (Exception ex) { Logger.Error($"CleanCreek legacy restore: {ex.Message}"); }
-              TrayService.BumpFanWriteVersion();
-              TrayService.fanControlTimer?.Change(0, 1000);
-            }
-          });
-        }
-      } else if (OmenHardware.IsCleanCreekSupported()) {
-        if (DialogHelper.OkCancel(Strings.CleanCreekConfirmMessage, Strings.CleanCreekTitle)) {
-          System.Threading.Tasks.Task.Run(async () => {
-            // 除尘期间暂停风扇心跳 —— 心跳每秒写正常转速,会覆盖 +128 逆转字节。
-            // 版本递增使已在途的旧 tick 无法提交；结束/异常均恢复心跳。
-            TrayService.BumpFanWriteVersion();
-            TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-            try {
-              // 三扇机第 3 扇(caps[2] 支持时)同样 +128 逆转;双风机 IsThreeFan()=false 载荷不变。
-              SetFanLevel(0, 0, OmenHardware.IsThreeFan(), true);
-              await RunDustCleaningCountdownAsync();
-              SetFanLevel(0, 0);
-            } finally {
-              TrayService.BumpFanWriteVersion();
-              TrayService.fanControlTimer?.Change(0, 1000);
-            }
-          });
-        }
-      } else {
+      bool legacy = OmenHardware.IsLegacyCleanCreekSupported();
+      if (!legacy && !OmenHardware.IsCleanCreekSupported()) {
         DialogHelper.Info(Strings.CleanCreekUnsupported, Strings.Hint);
+        return;
       }
+      if (!DialogHelper.OkCancel(Strings.CleanCreekConfirmMessage, Strings.CleanCreekTitle)) return;
+      int token = TrayService.TryBeginFanDustClean();
+      if (token < 0) {
+        DialogHelper.Info(Strings.CleanCreekUnsupported, Strings.Hint);
+        return;
+      }
+      RunDustCleanTask(token, legacy);
+    }
+
+    // 清灰任务：独占窗口内只有逆转载荷；过热由 TrayService 登记中止，这里有序退出后转保护。
+    void RunDustCleanTask(int token, bool legacy) {
+      System.Threading.Tasks.Task.Run(async () => {
+        try {
+          if (legacy) OmenHardware.SetLegacyCleanCreek(true);
+          else TrayService.WriteFanDustCleanLevels();
+          await RunDustCleaningCountdownAsync();
+        } catch (Exception ex) {
+          Logger.Error($"CleanCreek: {ex.Message}");
+        } finally {
+          if (legacy) {
+            try { OmenHardware.SetLegacyCleanCreek(false); } catch (Exception ex) {
+              Logger.Error($"CleanCreek restore: {ex.Message}");
+            }
+          }
+          // 标准路径的恢复由 EndFanDustClean 统一下发当前目标；token 过期时不覆盖新状态。
+          TrayService.EndFanDustClean(token);
+        }
+      });
     }
 
     // ponytail: 除尘 UI 反馈 —— 按钮禁用 + 状态文案每秒倒计时(UI 线程 Dispatcher 后台优先级),
@@ -968,6 +937,7 @@ namespace OmenSuperHub.Pages {
         CleanCreekDesc.Text = Strings.DustCleanRunning(30);
       });
       for (int remain = 29; remain >= 1; remain--) {
+        if (TrayService.FanDustCleanAbortRequested) break; // 过热：有序结束清灰后转保护
         await System.Threading.Tasks.Task.Delay(1000);
         int r = remain;
         await Dispatcher.InvokeAsync(() => CleanCreekDesc.Text = Strings.DustCleanRunning(r));
@@ -1002,28 +972,15 @@ namespace OmenSuperHub.Pages {
         string fc = ConfigService.FanControl;
         string ft = ConfigService.FanTable;
         if (fc == "smart" || fc == "custom") {
+          FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
+          FanService.ApplyPresetCurve(ConfigService.Preset);
+        } else if (fc == null || !(fc.Contains(" RPM") || fc.EndsWith("%") || fc.Contains("max"))) {
           FanService.LoadFanConfig(
             ft == "cool" ? "cool.txt"
             : ft == "balanced" ? "balanced.txt"
             : "silent.txt");
-          FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
-          FanService.ApplyPresetCurve(ConfigService.Preset);
-          SetMaxFanSpeedOff();
-          TrayService.fanControlTimer?.Change(0, 1000);
-        } else if (fc != null && fc.Contains(" RPM")) {
-          int rpm = FanService.ParseFanRpm(fc);
-          SetMaxFanSpeedOff();
-          SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
-          SetFanLevel(rpm / 100, rpm / 100, fan3: OmenHardware.IsThreeFan());
-          TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-        } else {
-          string table = ft == "cool" ? "cool.txt"
-                       : ft == "balanced" ? "balanced.txt"
-                       : "silent.txt";
-          FanService.LoadFanConfig(table);
-          SetMaxFanSpeedOff();
-          TrayService.fanControlTimer?.Change(0, 1000);
         }
+        TrayService.ApplyFanSelection();
       } catch { }
     }
 

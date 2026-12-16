@@ -65,99 +65,63 @@ namespace OmenSuperHub.Services {
     static System.Collections.Generic.List<string> _scFail;
 
     // ═══════════════════════════════════════════════════════
-    // Smart Fan State (EMA smoothing, hysteresis, step-down)
-    // 算法已提取到 FanControlCore.SmartFanController（无硬件依赖，可模拟测试）。
+    // Smart Fan State — 算法与状态在 FanControlLoop（无硬件依赖，可模拟测试）。
+    // 本轮快照由调用方局部持有，不再有可被重置清空的静态 _tickSettings/_tickInputs。
     // ═══════════════════════════════════════════════════════
-    static readonly SmartFanController _smartController = new SmartFanController();
-    static FanTemperatureInputs _tickInputs;
-    static SmartFanSettings _tickSettings;
-
     public static void InitSmartFanState(float alpha) {
-      // 调用方已把 alpha 写入 ConfigService.SmartFanEmaAlpha；此处只重置状态。
-      _smartController.Reset();
-      _tickInputs = null;
-      _tickSettings = null;
+      // 调用方已把 alpha 写入 ConfigService.SmartFanEmaAlpha；此处只重置算法状态。
+      FanRuntime.Loop.ResetSmartFan();
     }
 
-    /// <summary>每轮心跳开始调用一次：同一轮两扇共享温度快照、配置快照和 dt。</summary>
-    public static void BeginSmartFanTick() {
-      _tickSettings = BuildSmartSettings();
-      _tickInputs = BuildTemperatureInputs(raw: true);
-      _smartController.BeginTick(MonotonicClock.NowMs, _tickSettings.MaxStepDownSeconds);
-    }
-
-    static SmartFanSettings BuildSmartSettings() {
+    /// <summary>本拍配置快照：控制字、同步/IR 开关、智能参数，双扇共用。</summary>
+    public static FanControlConfig CaptureConfig() {
       float alpha = ConfigService.SmartFanEmaAlpha;
       if (alpha < 0f) alpha = 0f;
       if (alpha > 1f) alpha = 1f;
-      return new SmartFanSettings {
+      return new FanControlConfig {
+        Control = ConfigService.FanControl ?? "",
+        Table = ConfigService.FanTable ?? "",
+        FanSync = ConfigService.FanSync,
+        UseIr = ConfigService.UseIrForFanCurve,
+        Idle = ConfigService.SmartFanIdleLambda && IsFanIdle(),
         AlphaUp = alpha,
         AlphaDown = alpha * 0.5f,
         IdleAlpha = 0.1f,
-        Idle = ConfigService.SmartFanIdleLambda && IsFanIdle(),
         Hysteresis = ConfigService.SmartFanHysteresis,
         StepDownRpmPerSecond = ConfigService.SmartFanStepDownRate,
         MaxStepDownSeconds = 2.0
       };
     }
 
-    /// <summary>返回 -1 表示本轮没有可用输出（冷启动/无曲线），调用方不得写 0。</summary>
-    public static int GetSmartFanSpeed(int fanIndex) {
-      return TryGetSmartFanSpeed(fanIndex, out int rpm) ? rpm : -1;
-    }
-
-    public static bool TryGetSmartFanSpeed(int fanIndex, out int rpm) {
-      rpm = -1;
-      var inputs = _tickInputs ?? BuildTemperatureInputs(raw: true);
-      var settings = _tickSettings ?? BuildSmartSettings();
-      Dictionary<float, List<int>> map;
+    /// <summary>本拍曲线快照：锁内复制，避免算法/提交期间与编辑页并发改表。</summary>
+    public static FanCurveSnapshot CaptureCurves() {
+      var snapshot = new FanCurveSnapshot();
       lock (_fanLock) {
-        var source = (fanIndex == 0) ? CPUTempFanMap : GPUTempFanMap;
-        if (source.Count == 0) return false;
-        map = new Dictionary<float, List<int>>(source.Count);
-        foreach (var kv in source) map[kv.Key] = new List<int>(kv.Value);
+        CopyMap(CPUTempFanMap, snapshot.Cpu);
+        CopyMap(GPUTempFanMap, snapshot.Gpu);
+        CopyMap(Fan3TempFanMap, snapshot.Fan3);
+        if (_protectionCurve != null) snapshot.Protection = new List<(float, int)>(_protectionCurve);
       }
-
-      var decision = FanTemperaturePolicy.Resolve(fanIndex, inputs);
-      if (decision.Status == FanTempStatus.Fallback)
-        Logger.Warn("[FanService] temperature degraded: using conservative ambient fallback");
-      if (decision.Status == FanTempStatus.Fresh || decision.Status == FanTempStatus.Fallback) {
-        int value = _smartController.Update(fanIndex, decision.Temperature, map, settings);
-        if (value > 0) { rpm = value; return true; }
-        return false;
-      }
-      // 短时丢样/持续失联且无可靠回退：保持上一有效输出，绝不因缺值降速。
-      if ((decision.Status == FanTempStatus.ShortLoss || decision.Status == FanTempStatus.SustainedLoss)
-          && _smartController.TryGetOutput(fanIndex, out rpm) && rpm > 0) {
-        if (decision.Status == FanTempStatus.SustainedLoss)
-          Logger.Warn("[FanService] temperature lost: holding last valid fan output");
-        return true;
-      }
-      return false;
+      return snapshot;
     }
 
-    public static bool HasUsableFanTemperature(int fanIndex) {
-      var decision = FanTemperaturePolicy.Resolve(fanIndex, BuildTemperatureInputs(raw: false));
-      return decision.Status == FanTempStatus.Fresh;
+    static void CopyMap(Dictionary<float, List<int>> source, Dictionary<float, List<int>> target) {
+      foreach (var kv in source) target[kv.Key] = new List<int>(kv.Value);
     }
 
-    internal static FanTemperatureInputs BuildTemperatureInputs(bool raw) {
+    internal static FanTemperatureInputs BuildTemperatureInputs() {
       var inputs = new FanTemperatureInputs {
         MonitorGpu = HardwareService.MonitorGPU,
         GpuPresent = HardwareService.GpuTargetAvailable,
-        FanSync = ConfigService.FanSync
+        FanSync = ConfigService.FanSync,
+        UseIr = ConfigService.UseIrForFanCurve
       };
       inputs.CpuStatus = HardwareService.GetCpuTempStatus(out float cpuTemp);
-      inputs.CpuTemp = raw ? cpuTemp : HardwareService.CPUTemp;
+      inputs.CpuTemp = cpuTemp;
       inputs.GpuStatus = HardwareService.GetGpuTempStatus(out float gpuTemp);
-      inputs.GpuTemp = raw ? gpuTemp : HardwareService.GPUTemp;
+      inputs.GpuTemp = gpuTemp;
       inputs.IrStatus = HardwareService.GetIrTempStatus(out float irTemp);
-      inputs.IrTemp = raw ? irTemp : HardwareService.IrTemp;
-      if (inputs.CpuStatus == FanTempStatus.SustainedLoss
-          || inputs.GpuStatus == FanTempStatus.SustainedLoss) {
-        if (HardwareService.TryGetAmbientFallback(out float ambient))
-          inputs.AmbientFallback = ambient;
-      }
+      inputs.IrTemp = irTemp;
       return inputs;
     }
 
@@ -204,9 +168,7 @@ namespace OmenSuperHub.Services {
         // 上一个预设的独立目标，必须清除后回退均值跟随。
         Fan3TempFanMap.Clear();
       }
-      _smartController.Reset();
-      _tickInputs = null;
-      _tickSettings = null;
+      FanRuntime.Loop.ResetSmartFan();
     }
 
     static ((float temp, int rpm)[] cpu, (float temp, int rpm)[] gpu)? TryParseOshDualCurve(string path) {
@@ -320,51 +282,6 @@ namespace OmenSuperHub.Services {
     }
 
     // ═══════════════════════════════════════════════════════
-    // Fan Speed Calculation with Interpolation
-    // ═══════════════════════════════════════════════════════
-    public static int GetFanSpeedForTemperature(int fanIndex) {
-      lock (_fanLock) {
-        if (CPUTempFanMap.Count == 0 || GPUTempFanMap.Count == 0) return 0;
-
-        // ponytail: 预设档空闲固定最低档(官方 IDLE_AUTO 语义,与自定义档 IsFanIdle 同源)。
-        // 受 SmartFanIdleLambda 开关统一控制(与自定义档空闲压平 λ 同一开关):开启且空闲且
-        // 温度未过热(<60°C)时直接回曲线最低档,待机更安静。60°C 是启发式上限:
-        // 更低贴地安静,更高说明"负载刚降、余温仍在",仍交给曲线正常散热,避免贴地烤机。
-        if (ConfigService.SmartFanIdleLambda && IsFanIdle()
-            && Math.Max(HardwareService.CPUTemp, HardwareService.GetEffectiveGpuTemp(HardwareService.CPUTemp)) < 60f) {
-          float minT = CPUTempFanMap.Keys.Min();
-          return CPUTempFanMap[minT][fanIndex];
-        }
-
-        if (HardwareService.MonitorCPU && !HardwareService.MonitorGPU
-            && HardwareService.CPUPower < 0.01f && HardwareService.IsAmbientSensorSupported) {
-          float fitted = OmenHardware.GetFittingTemperature();
-          return GetFanSpeedForSpecificTemperature(fitted, CPUTempFanMap, fanIndex);
-        }
-
-        // ponytail: FanSync 开启且有 GPU 时,两把风扇以 max(CPU,GPU) 对同一曲线插值,
-        // 从源头保证 RPM 一致。MonitorGPU==false 时落到下方"仅 CPU"分支。
-        // UseIrForFanCurve 开启时加入 IR 路(官方三路 max(cpu,gpu,ir))。
-        bool gpuTempUsable = HardwareService.MonitorGPU && HardwareService.GpuTargetAvailable && HardwareService.GpuTempFresh;
-        if (ConfigService.FanSync && gpuTempUsable) {
-          float maxT = Math.Max(HardwareService.CPUTemp, HardwareService.GPUTemp);
-          if (ConfigService.UseIrForFanCurve) maxT = Math.Max(maxT, HardwareService.IrTemp);
-          return GetFanSpeedForSpecificTemperature(maxT, CPUTempFanMap, fanIndex);
-        }
-
-        if (fanIndex == 0)
-          return GetFanSpeedForSpecificTemperature(HardwareService.CPUTemp, CPUTempFanMap, fanIndex);
-        if (gpuTempUsable)
-          return GetFanSpeedForSpecificTemperature(HardwareService.GPUTemp, GPUTempFanMap, fanIndex);
-        return GetFanSpeedForSpecificTemperature(HardwareService.CPUTemp, CPUTempFanMap, fanIndex);
-      }
-    }
-
-    public static int GetFanSpeedForSpecificTemperature(float temperature, Dictionary<float, List<int>> tempFanMap, int fanIndex) {
-      return FanCurveMath.InterpolateRpm(tempFanMap, fanIndex, temperature);
-    }
-
-    // ═══════════════════════════════════════════════════════
     // OSH-compatible curve helpers (key=value format)
     // ═══════════════════════════════════════════════════════
     // ponytail: 旧 ParseOshCpuCurve/ParseOshGpuCurve 共享 ~90% 代码，仅 key 名不同。
@@ -445,9 +362,7 @@ namespace OmenSuperHub.Services {
           GPUTempFanMap[gpuTemp] = new List<int> { pt.rpm, pt.rpm };
         }
       }
-      _smartController.Reset();
-      _tickInputs = null;
-      _tickSettings = null;
+      FanRuntime.Loop.ResetSmartFan();
     }
 
     // ═══════════════════════════════════════════════════════
@@ -472,43 +387,25 @@ namespace OmenSuperHub.Services {
           GPUTempFanMap[pt.temp] = new List<int> { pt.rpm, pt.rpm };
         }
       }
-      _smartController.Reset();
-      _tickInputs = null;
-      _tickSettings = null;
+      FanRuntime.Loop.ResetSmartFan();
     }
 
-    /// <summary>进入高温保护时加载降温曲线快照；不替换当前用户曲线。</summary>
+    /// <summary>
+    /// 进入高温保护时加载降温曲线：优先 cool.txt，损坏/缺失时用内置默认曲线。
+    /// 只保存独立快照，绝不替换用户曲线或运行时查表。
+    /// </summary>
     public static void LoadProtectionCurve() {
-      var points = LoadCurveFromFile(Path.Combine(FanCurvesDir, "cool.txt"));
-      if (points == null || points.Count < 2) {
+      List<(float temp, int rpm)> points = null;
+      try {
+        points = LoadCurveFromFile(Path.Combine(FanCurvesDir, "cool.txt"));
+      } catch (Exception ex) {
+        Logger.Warn($"[FanService] protection curve read failed, using built-in: {ex.Message}");
+      }
+      if (points == null || points.Count < 2 || !ValidateCurve(points)) {
         var def = GenerateDefaultDualCurve("default");
         points = def.cpu.Select(p => (p.temp, p.rpm)).ToList();
       }
       lock (_fanLock) _protectionCurve = points;
-    }
-
-    /// <summary>把降温曲线装入运行时查表（不写文件），供保护期间的正常需求计算。</summary>
-    public static void ApplyProtectionCurve() {
-      LoadProtectionCurve();
-      lock (_fanLock) {
-        CPUTempFanMap.Clear();
-        GPUTempFanMap.Clear();
-        foreach (var pt in _protectionCurve) {
-          CPUTempFanMap[pt.temp] = new List<int> { pt.rpm, pt.rpm };
-          GPUTempFanMap[pt.temp] = new List<int> { pt.rpm, pt.rpm };
-        }
-        Fan3TempFanMap.Clear();
-      }
-      _smartController.Reset();
-      _tickInputs = null;
-      _tickSettings = null;
-    }
-
-    /// <summary>保护需求：现有降温曲线在该温度下的 RPM。</summary>
-    public static int GetProtectionFanSpeed(int fanIndex, float temperature) {
-      List<(float temp, int rpm)> curve;
-      lock (_fanLock) curve = _protectionCurve;
-      return FanCurveMath.InterpolatePoints(curve, temperature);
     }
 
     static List<(float temp, int rpm)> _protectionCurve;
@@ -555,18 +452,6 @@ namespace OmenSuperHub.Services {
     /// <summary>编辑页草稿：只读文件，构建临时列表，绝不写 Fan3TempFanMap。</summary>
     public static List<(float temp, int rpm)> BuildFan3Draft(string presetKey) {
       return Fan3CurvePolicy.BuildDraft(LoadPresetCurve(presetKey, gpu: false, fan3: true));
-    }
-
-    /// <summary>
-    /// 独立第三扇转速:三扇机且该 preset 配了 fan3 曲线 → 按温度源查独立表;
-    /// 否则返回 -1,调用方回退均值跟随(SetFanLevel 均值语义)。
-    /// 温度源取 max(CPU,GPU)(第三扇多为 VRM/排气,跟随机内主要热源)。
-    /// </summary>
-    public static int GetFan3Speed() {
-      if (!HasFan3Curve) return -1;
-      var decision = FanTemperaturePolicy.ResolveFan3(BuildTemperatureInputs(raw: true));
-      if (decision.Status != FanTempStatus.Fresh && decision.Status != FanTempStatus.Fallback) return -1;
-      lock (_fanLock) return FanCurveMath.InterpolateRpm(Fan3TempFanMap, 0, decision.Temperature);
     }
 
     public static void SavePresetCurve(string presetKey, List<(float temp, int rpm)> points, bool gpu, bool fan3 = false) {
@@ -702,9 +587,7 @@ namespace OmenSuperHub.Services {
         // 第三扇曲线随预设切换整体替换(文件不存在则清空 → 计算层回退均值跟随)。
         Fan3CurvePolicy.Replace(Fan3TempFanMap, LoadPresetCurve(presetKey, gpu: false, fan3: true));
       }
-      _smartController.Reset();
-      _tickInputs = null;
-      _tickSettings = null;
+      FanRuntime.Loop.ResetSmartFan();
 
       return (cpuPoints, gpuPoints);
     }

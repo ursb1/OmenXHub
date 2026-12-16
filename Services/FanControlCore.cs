@@ -137,8 +137,9 @@ namespace OmenSuperHub.Services {
       }
     }
 
-    /// <summary>返回本扇输出 RPM；-1 表示无可用曲线/输入。</summary>
-    public int Update(int fanIndex, float rawTemp, Dictionary<float, List<int>> map, SmartFanSettings settings) {
+    /// <summary>返回本扇输出 RPM；-1 表示无可用曲线/输入。allowLower=false 时只允许升速（失联保持）。</summary>
+    public int Update(int fanIndex, float rawTemp, Dictionary<float, List<int>> map, SmartFanSettings settings,
+        bool allowLower = true) {
       if (settings == null) throw new ArgumentNullException(nameof(settings));
       if (fanIndex < 0 || fanIndex >= FanCount) return -1;
       if (map == null || map.Count == 0) return -1;
@@ -179,7 +180,7 @@ namespace OmenSuperHub.Services {
           // 降温途中目标仍在往下走时保持当前输出（避免限速后被抬回）；
           // 目标稳定后允许收敛到目标；升温方向始终立即抬升。
           if (rising || target >= previousTarget) st.OutputRpm = target;
-        } else if (target < st.OutputRpm) {
+        } else if (target < st.OutputRpm && allowLower) {
           int maxDrop = (int)(settings.StepDownRpmPerSecond * _dtSeconds);
           if (maxDrop < 0) maxDrop = 0;
           st.OutputRpm = (st.OutputRpm - maxDrop > target) ? st.OutputRpm - maxDrop : target;
@@ -291,90 +292,132 @@ namespace OmenSuperHub.Services {
     public FanTempStatus GpuStatus;
     public float GpuTemp = -1;
     public bool FanSync = true;
+    /// <summary>UseIrForFanCurve：关闭时 IR 不参与任何风扇决策。</summary>
+    public bool UseIr = false;
     public FanTempStatus IrStatus;
     public float IrTemp = -1;
+    // 保留字段：环境温度不能替代核心温度，决策不再据此降速。
     public float AmbientFallback = -1;
   }
 
+  /// <summary>
+  /// 温度决策。Temperature 仅在 CanRaise/CanLower 时有效；
+  /// CanRaise=false 且 CanLower=false 表示“保持已有输出，不写新目标”。
+  /// </summary>
   internal struct FanTemperatureDecision {
     public float Temperature;
     public FanTempStatus Status;
+    public bool CanRaise;
+    public bool CanLower;
   }
 
-  /// <summary>温度失效策略：短时丢样保持，持续失联才用可验证的保守回退；冷启动无数据不猜。</summary>
+  /// <summary>
+  /// 温度失效策略：
+  ///   - 全新鲜：可升可降；
+  ///   - 一侧失联/从未供数而另一侧新鲜：用健康通道，失联时只升不降（保持已有输出下限）；
+  ///   - 全部失联：不得用陈旧值或环境温度降速，返回保持状态；
+  ///   - 冷启动无数据：不猜温度、不写零。
+  /// </summary>
   internal static class FanTemperaturePolicy {
     public static FanTemperatureDecision Resolve(int fanIndex, FanTemperatureInputs i) {
-      if (i == null) return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.NoData };
-      bool gpuFresh = i.MonitorGpu && i.GpuPresent && i.GpuStatus == FanTempStatus.Fresh;
-      bool gpuPresent = i.MonitorGpu && i.GpuPresent;
+      if (i == null) return None(FanTempStatus.NoData);
 
-      if (i.FanSync && i.MonitorGpu && gpuPresent) {
-        if (i.CpuStatus == FanTempStatus.Fresh && gpuFresh)
-          return FreshWithIr(Math.Max(i.CpuTemp, i.GpuTemp), i);
-        if (i.CpuStatus == FanTempStatus.ShortLoss || i.GpuStatus == FanTempStatus.ShortLoss)
-          return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.ShortLoss };
-        // 一侧仍有新鲜值、另一侧从未供数/已持续失联：降级使用已知值 + 环境回退。
-        if (i.CpuStatus == FanTempStatus.Fresh)
-          return FallbackWithIr(Math.Max(i.CpuTemp, i.AmbientFallback), i);
-        if (gpuFresh)
-          return FallbackWithIr(Math.Max(i.GpuTemp, i.AmbientFallback), i);
-        float known = Math.Max(
-          i.CpuStatus == FanTempStatus.SustainedLoss ? i.CpuTemp : -1,
-          i.GpuStatus == FanTempStatus.SustainedLoss ? i.GpuTemp : -1);
-        return Degraded(known, i, i.CpuStatus == FanTempStatus.SustainedLoss || i.GpuStatus == FanTempStatus.SustainedLoss);
-      }
+      bool gpuTracked = i.MonitorGpu && i.GpuPresent;
+      float irTemp = IrValue(i);
 
-      if (fanIndex == 0) return FromStatus(i.CpuStatus, i.CpuTemp, i);
-      if (gpuFresh) return FreshWithIr(i.GpuTemp, i);
-      if (gpuPresent && i.GpuStatus == FanTempStatus.ShortLoss)
-        return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.ShortLoss };
-      if (gpuPresent && i.GpuStatus == FanTempStatus.SustainedLoss) {
-        // 独显数据失联：用 CPU 已知值 + 环境回退，绝不把旧 GPU 值当降温证据。
-        return Degraded(i.CpuStatus == FanTempStatus.Fresh ? i.CpuTemp : -1, i, true);
+      if (i.FanSync && i.MonitorGpu && gpuTracked)
+        return ResolveSync(i, irTemp);
+
+      if (fanIndex == 0) return FromChannel(i.CpuStatus, i.CpuTemp, irTemp);
+
+      if (gpuTracked) {
+        // 独显从未供数（非失联）按既有策略回退 CPU；确认失联则保持。
+        if (i.GpuStatus == FanTempStatus.NoData)
+          return FromChannel(i.CpuStatus, i.CpuTemp, irTemp);
+        return FromChannel(i.GpuStatus, i.GpuTemp, irTemp);
       }
-      // 独显休眠（GpuPresent=false）按既有行为回退 CPU。
-      return FromStatus(i.CpuStatus, i.CpuTemp, i);
+      return FromChannel(i.CpuStatus, i.CpuTemp, irTemp);
     }
 
     public static FanTemperatureDecision ResolveFan3(FanTemperatureInputs i) {
-      if (i == null) return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.NoData };
-      float max = -1;
-      bool fresh = false;
-      if (i.CpuStatus == FanTempStatus.Fresh) { max = Math.Max(max, i.CpuTemp); fresh = true; }
-      if (i.MonitorGpu && i.GpuPresent && i.GpuStatus == FanTempStatus.Fresh) { max = Math.Max(max, i.GpuTemp); fresh = true; }
-      if (i.IrStatus == FanTempStatus.Fresh) { max = Math.Max(max, i.IrTemp); fresh = true; }
-      if (fresh) return new FanTemperatureDecision { Temperature = max, Status = FanTempStatus.Fresh };
-      if (i.CpuStatus == FanTempStatus.ShortLoss || i.GpuStatus == FanTempStatus.ShortLoss)
-        return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.ShortLoss };
-      if (i.CpuStatus == FanTempStatus.SustainedLoss || i.GpuStatus == FanTempStatus.SustainedLoss)
-        return Degraded(max, i, true);
-      return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.NoData };
+      if (i == null) return None(FanTempStatus.NoData);
+
+      bool gpuTracked = i.MonitorGpu && i.GpuPresent;
+      float irTemp = IrValue(i);
+      bool cpuFresh = i.CpuStatus == FanTempStatus.Fresh;
+      bool gpuFresh = gpuTracked && i.GpuStatus == FanTempStatus.Fresh;
+      bool cpuLost = IsLost(i.CpuStatus);
+      bool gpuLost = gpuTracked && IsLost(i.GpuStatus);
+
+      if (cpuFresh || gpuFresh || irTemp > 0) {
+        float temp = -1;
+        if (cpuFresh) temp = i.CpuTemp;
+        if (gpuFresh) temp = Math.Max(temp, i.GpuTemp);
+        bool lost = cpuLost || gpuLost;
+        return Make(temp, irTemp, lost ? Worst(i.CpuStatus, i.GpuStatus) : FanTempStatus.Fresh,
+          canRaise: true, canLower: !lost);
+      }
+      if (cpuLost || gpuLost) return None(Worst(i.CpuStatus, i.GpuStatus));
+      return None(FanTempStatus.NoData);
     }
 
-    static FanTemperatureDecision FromStatus(FanTempStatus status, float temp, FanTemperatureInputs i) {
+    static FanTemperatureDecision ResolveSync(FanTemperatureInputs i, float irTemp) {
+      bool cpuFresh = i.CpuStatus == FanTempStatus.Fresh;
+      bool gpuFresh = i.GpuStatus == FanTempStatus.Fresh;
+
+      if (cpuFresh && gpuFresh)
+        return Make(Math.Max(i.CpuTemp, i.GpuTemp), irTemp, FanTempStatus.Fresh, true, true);
+
+      if (cpuFresh || gpuFresh) {
+        float temp = cpuFresh ? i.CpuTemp : i.GpuTemp;
+        var other = cpuFresh ? i.GpuStatus : i.CpuStatus;
+        bool otherLost = IsLost(other);
+        // 另一侧失联：保留健康通道升速能力，但不允许降速。
+        return Make(temp, irTemp, otherLost ? other : FanTempStatus.Fresh,
+          canRaise: true, canLower: !otherLost);
+      }
+
+      return None(Worst(i.CpuStatus, i.GpuStatus));
+    }
+
+    static FanTemperatureDecision FromChannel(FanTempStatus status, float temp, float irTemp) {
       switch (status) {
-        case FanTempStatus.Fresh: return FreshWithIr(temp, i);
-        case FanTempStatus.ShortLoss: return new FanTemperatureDecision { Temperature = -1, Status = status };
-        case FanTempStatus.SustainedLoss: return Degraded(temp, i, true);
-        default: return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.NoData };
+        case FanTempStatus.Fresh: return Make(temp, irTemp, FanTempStatus.Fresh, true, true);
+        case FanTempStatus.ShortLoss:
+        case FanTempStatus.SustainedLoss: return None(status);
+        default: return None(FanTempStatus.NoData);
       }
     }
 
-    static FanTemperatureDecision FreshWithIr(float temp, FanTemperatureInputs i) {
-      if (i.IrStatus == FanTempStatus.Fresh) temp = Math.Max(temp, i.IrTemp);
-      return new FanTemperatureDecision { Temperature = temp, Status = FanTempStatus.Fresh };
+    static float IrValue(FanTemperatureInputs i) {
+      return i.UseIr && i.IrStatus == FanTempStatus.Fresh ? i.IrTemp : -1;
     }
 
-    static FanTemperatureDecision FallbackWithIr(float temp, FanTemperatureInputs i) {
-      if (i.IrStatus == FanTempStatus.Fresh) temp = Math.Max(temp, i.IrTemp);
-      return new FanTemperatureDecision { Temperature = temp, Status = FanTempStatus.Fallback };
+    static bool IsLost(FanTempStatus status) {
+      return status == FanTempStatus.ShortLoss || status == FanTempStatus.SustainedLoss;
     }
 
-    static FanTemperatureDecision Degraded(float known, FanTemperatureInputs i, bool sustained) {
-      if (!sustained) return new FanTemperatureDecision { Temperature = -1, Status = FanTempStatus.NoData };
-      if (i.AmbientFallback > 0)
-        return new FanTemperatureDecision { Temperature = Math.Max(known, i.AmbientFallback), Status = FanTempStatus.Fallback };
-      return new FanTemperatureDecision { Temperature = known, Status = FanTempStatus.SustainedLoss };
+    static FanTempStatus Worst(FanTempStatus a, FanTempStatus b) {
+      if (a == FanTempStatus.SustainedLoss || b == FanTempStatus.SustainedLoss)
+        return FanTempStatus.SustainedLoss;
+      if (a == FanTempStatus.ShortLoss || b == FanTempStatus.ShortLoss)
+        return FanTempStatus.ShortLoss;
+      return FanTempStatus.NoData;
+    }
+
+    static FanTemperatureDecision Make(float temp, float irTemp, FanTempStatus status,
+        bool canRaise, bool canLower) {
+      if (irTemp > 0) temp = Math.Max(temp, irTemp);
+      if (temp <= 0) return None(status);
+      return new FanTemperatureDecision {
+        Temperature = temp, Status = status, CanRaise = canRaise, CanLower = canLower
+      };
+    }
+
+    static FanTemperatureDecision None(FanTempStatus status) {
+      return new FanTemperatureDecision {
+        Temperature = -1, Status = status, CanRaise = false, CanLower = false
+      };
     }
   }
 

@@ -614,34 +614,16 @@ namespace OmenSuperHub.Services {
             // already gives per-preset fallback when no custom_{preset}.txt exists.
             FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
             FanService.ApplyPresetCurve(ConfigService.Preset);
-            OmenHardware.SetMaxFanSpeedOff();
-            TrayService.fanControlTimer?.Change(0, 1000);
-          } else if (fc != null && fc.Contains(" RPM")) {
-            int rpm = FanService.ParseFanRpm(fc);
-            byte speed = (byte)(rpm / 100);
-            if (speed < 0) speed = 0; if (speed > 100) speed = 100;
-            OmenHardware.SetMaxFanSpeedOff();
-            OmenHardware.SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
-            OmenHardware.SetFanLevel(speed, speed, fan3: OmenHardware.IsThreeFan());
-            TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-          } else if (fc != null && fc.EndsWith("%") && int.TryParse(fc.TrimEnd('%'), out int pct)) {
-            // ponytail: 固定百分比档 —— 与 RestoreFanSettings 的 % 分支同语义(停心跳 +
-            // 直写 pct 档位)。旧版 "%" 落下方 else 被当 auto 曲线表处理,预设切换与
-            // 重启恢复行为不一致。非法 % 值仍落 else 走 auto 表(有兜底的风扇控制)。
-            pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-            OmenHardware.SetMaxFanSpeedOff();
-            OmenHardware.SetFanLevel(pct, pct, fan3: OmenHardware.IsThreeFan());
-            TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-          } else {
+          } else if (fc == null || !(fc.Contains(" RPM") || fc.EndsWith("%") || fc.Contains("max"))) {
             // ponytail: 按 FanTable 选用全局曲线文件 —— cool/silent/balanced 三档平级。
             // balanced.txt = G-Helper Balanced (主要给 GpuPriority 预设用)。
             string table = ft == "cool" ? "cool.txt"
                          : ft == "balanced" ? "balanced.txt"
                          : "silent.txt";
             FanService.LoadFanConfig(table);
-            OmenHardware.SetMaxFanSpeedOff();
-            TrayService.fanControlTimer?.Change(0, 1000);
           }
+          // 固定/百分比/max 档只改配置；硬件下发由统一提交路径完成（保护期间取 max）。
+          TrayService.ApplyFanSelection();
         });
 
         // ── 1.2 自定义预设专属绑定参数 ──

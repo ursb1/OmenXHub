@@ -347,12 +347,11 @@ namespace OmenSuperHub.Services {
     }
 
     static void ExecuteSetFanMode(string value) {
+      TrayService.NotifyFanConfigChanged(); // 先作废旧版本，再发布新配置
       if (value == "silent" || value == "cool" || value == "balanced") {
         ConfigService.FanTable = value;
         ConfigService.FanControl = "";
         FanService.LoadFanConfig(value + ".txt");
-        SetMaxFanSpeedOff();
-        TrayService.fanControlTimer.Change(0, 1000);
         Views.OsdWindow.ShowFanModeOsd(value);
       } else if (value == "smart" || value == "custom") {
         ConfigService.FanControl = "smart";
@@ -361,8 +360,6 @@ namespace OmenSuperHub.Services {
           : ConfigService.FanTable == "balanced" ? "balanced.txt"
           : "silent.txt");
         FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
-        SetMaxFanSpeedOff();
-        TrayService.fanControlTimer.Change(0, 1000);
         Views.OsdWindow.ShowFanModeOsd("smart");
       } else if (value != null && value.StartsWith("json:")) {
         string json = value.Substring(5);
@@ -370,8 +367,6 @@ namespace OmenSuperHub.Services {
         if (result.HasValue) {
           ConfigService.FanControl = "smart";
           FanService.ApplyCustomCurve(result.Value.points);
-          SetMaxFanSpeedOff();
-          TrayService.fanControlTimer.Change(0, 1000);
           Views.OsdWindow.ShowFanModeOsd("custom");
         }
       } else if (value != null && value.StartsWith("manual")) {
@@ -382,12 +377,11 @@ namespace OmenSuperHub.Services {
         }
         if (pct >= 0 && pct <= 100) {
           ConfigService.FanControl = pct + "%";
-          SetMaxFanSpeedOff();
-          OmenHardware.SetFanLevel(pct, pct, fan3: OmenHardware.IsThreeFan());
           Views.OsdWindow.ShowFanModeOsd(pct + "%");
-          TrayService.fanControlTimer.Change(Timeout.Infinite, Timeout.Infinite);
         }
       }
+      // 自动化改风扇同样走统一提交：保护/清灰/版本仲裁不得被绕过。
+      TrayService.ApplyFanSelection();
       // ponytail: 自动化改风扇模式后持久化 —— 与 FanPage 写回路径一致,否则风速模式
       // 只活在内存,重启/切换预设即丢(issue: 自动化风速不持久)。manual/自动档写预设
       // 子键(内置)或自定义预设(JSON);"smart"/彩档则写全局键。
