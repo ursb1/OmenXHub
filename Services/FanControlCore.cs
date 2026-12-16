@@ -393,6 +393,13 @@ namespace OmenSuperHub.Services {
       return i.UseIr && i.IrStatus == FanTempStatus.Fresh ? i.IrTemp : -1;
     }
 
+    /// <summary>已确认的传感器失联（不含从未供数的 NoData）。</summary>
+    public static bool AnyConfirmedLoss(FanTemperatureInputs i) {
+      if (i == null) return false;
+      bool gpuTracked = i.MonitorGpu && i.GpuPresent;
+      return IsLost(i.CpuStatus) || (gpuTracked && IsLost(i.GpuStatus));
+    }
+
     static bool IsLost(FanTempStatus status) {
       return status == FanTempStatus.ShortLoss || status == FanTempStatus.SustainedLoss;
     }

@@ -16,6 +16,30 @@ namespace OmenSuperHub.Services {
 
   internal enum FanCommitOutcome { Stale = 0, KeepAlive = 1, Written = 2, Failed = 3 }
 
+  /// <summary>写入回执判定：WMI 成功或 EC 回退确实成功才算写入成功。</summary>
+  internal static class FanWriteAckPolicy {
+    public static FanWriteAck Resolve(bool wmiSucceeded, bool ecAvailable, bool ecSucceeded) {
+      if (wmiSucceeded) return FanWriteAck.Wmi;
+      if (ecAvailable && ecSucceeded) return FanWriteAck.EcFallback;
+      return FanWriteAck.Failed;
+    }
+  }
+
+  /// <summary>清灰等待：每秒按“过热中止/任务取消”决定是否提前结束。</summary>
+  internal static class FanDustCleanWait {
+    public const int TotalSeconds = 30;
+    public static bool ShouldStop(bool abortRequested, bool cancelled) {
+      return abortRequested || cancelled;
+    }
+  }
+
+  /// <summary>过期提交重试策略：手动请求不得换版本重试，普通心跳可以重算。</summary>
+  internal static class FanCommitPolicy {
+    public static bool ShouldRetryStale(bool manualRequest) {
+      return !manualRequest;
+    }
+  }
+
   /// <summary>可注入硬件出口：生产为 OmenHardware，测试为记录型实现。</summary>
   internal interface IFanOutput {
     void MaxOff();
@@ -133,7 +157,9 @@ namespace OmenSuperHub.Services {
 
       if (input.HasManual) {
         demand.Usable1 = demand.Usable2 = true;
-        demand.AllowLower1 = demand.AllowLower2 = true;
+        // 已确认失联时保留输出下限；从未供数（NoData）不算失联。
+        bool lost = FanTemperaturePolicy.AnyConfirmedLoss(input.Temps);
+        demand.AllowLower1 = demand.AllowLower2 = !lost;
         demand.Level1 = FanLevelEncoder.ClampLevel(input.ManualLevel1);
         demand.Level2 = FanLevelEncoder.ClampLevel(input.ManualLevel2);
         return demand;
@@ -142,7 +168,8 @@ namespace OmenSuperHub.Services {
       if (cfg.Mode == FanModeKind.Fixed) {
         int level = cfg.FixedLevel;
         demand.Usable1 = demand.Usable2 = true;
-        demand.AllowLower1 = demand.AllowLower2 = true;
+        bool lost = FanTemperaturePolicy.AnyConfirmedLoss(input.Temps);
+        demand.AllowLower1 = demand.AllowLower2 = !lost;
         demand.Level1 = demand.Level2 = level;
       } else if (cfg.Mode == FanModeKind.Smart) {
         ComputeSmart(input, cfg, smart, demand);
@@ -260,6 +287,7 @@ namespace OmenSuperHub.Services {
     bool _protectActive;
     bool _protectPending;
     bool _dustClean;
+    bool _maxMode;
     bool _dustAbort;
     int _dustToken;
 
@@ -270,6 +298,7 @@ namespace OmenSuperHub.Services {
     public bool ProtectionActive { get { lock (_sync) return _protectActive; } }
     public bool DustCleanActive { get { lock (_sync) return _dustClean; } }
     public bool DustCleanAbortRequested { get { lock (_sync) return _dustAbort; } }
+    public bool MaxModeActive { get { lock (_sync) return _maxMode; } }
     public int CommittedLevel1 { get { lock (_sync) return _last1; } }
     public int CommittedLevel2 { get { lock (_sync) return _last2; } }
     public int CommittedLevel3 { get { lock (_sync) return _last3; } }
@@ -296,6 +325,7 @@ namespace OmenSuperHub.Services {
       lock (_sync) {
         var action = FanProtectionPolicy.Evaluate(enabled, _protectActive, cpuFresh, rawCpu);
         if (action == ProtectionAction.Enter) {
+          _maxMode = false; // 保护优先：禁止最大模式继续压住降温目标
           _prot1 = _prot2 = _prot3 = -1;
           if (_dustClean) {
             _dustAbort = true;
@@ -350,6 +380,17 @@ namespace OmenSuperHub.Services {
       }
     }
 
+    /// <summary>最大模式仲裁：保护/待保护/清灰期间拒绝；接受后心跳不再覆盖 0x2E 目标。</summary>
+    public bool TrySetMaxMode(bool enabled) {
+      lock (_sync) {
+        if (_protectActive || _protectPending || _dustClean) return false;
+        if (_maxMode == enabled) return true;
+        _maxMode = enabled;
+        ++_version;
+        return true;
+      }
+    }
+
     public void RequestDustCleanAbort() {
       lock (_sync) {
         if (!_dustClean) return;
@@ -382,6 +423,13 @@ namespace OmenSuperHub.Services {
           plan.Write = true;
           plan.DustClean = true;
           plan.Reason = "dust-clean";
+          return plan;
+        }
+
+        if (_maxMode) {
+          // 已接受的 0x27 最大模式优先：普通心跳不得用 0x2E 低档覆盖。
+          plan.Write = false;
+          plan.Reason = "max-mode";
           return plan;
         }
 

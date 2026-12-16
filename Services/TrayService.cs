@@ -415,6 +415,7 @@ namespace OmenSuperHub.Services {
       var action = FanLoop.EvaluateProtection(fanProtectOn, cpuFresh, rawCpu);
 
       if (action == ProtectionAction.Enter) {
+        OmenHardware.SetMaxFanSpeedOff(); // 保护优先，撤销可能存在的最大模式
         FanService.LoadProtectionCurve();
         fanControlTimer?.Change(0, 1000);
         Logger.Info("Auto fan protect: raw CPU>95°C, protection target engaged");
@@ -523,9 +524,22 @@ namespace OmenSuperHub.Services {
         var input = BuildFanStepInput(version, manual, level1, level2);
         plan = FanLoop.Step(input);
         var outcome = FanLoop.Commit(plan, _fanOutput);
-        if (outcome != FanCommitOutcome.Stale) return outcome;
+        // 手动请求一旦版本过期即拒绝，绝不携带旧参数换新版本重试。
+        if (outcome != FanCommitOutcome.Stale || !FanCommitPolicy.ShouldRetryStale(manual)) return outcome;
       }
       return FanCommitOutcome.Stale;
+    }
+
+    /// <summary>最大模式纳入统一仲裁：保护/清灰期间拒绝；接受后心跳不得覆盖。</summary>
+    public static bool TrySetMaxFanMode(bool enabled) {
+      if (!FanLoop.TrySetMaxMode(enabled)) return false;
+      if (enabled) {
+        OmenHardware.SetMaxFanSpeedOn();
+      } else {
+        OmenHardware.SetMaxFanSpeedOff();
+        ApplyFanSelection();
+      }
+      return true;
     }
 
     sealed class TrayFanOutput : IFanOutput {
@@ -654,7 +668,8 @@ namespace OmenSuperHub.Services {
           var outcome = RunFanRound(manual: false, 0, 0, out FanPlan plan);
           if (outcome == FanCommitOutcome.Failed)
             Logger.Warn("[TrayService] fanControlTimer write failed; previous target kept");
-          else if (outcome == FanCommitOutcome.KeepAlive && plan != null && !plan.Write)
+          else if (outcome == FanCommitOutcome.KeepAlive && plan != null && !plan.Write
+                   && plan.Reason != "max-mode")
             Logger.Warn($"[TrayService] fan target held: {plan.Reason}");
           else if (outcome == FanCommitOutcome.Written && plan != null && !plan.DustClean)
             UpdateFanDisplay(plan);

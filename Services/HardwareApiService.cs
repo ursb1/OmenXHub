@@ -657,10 +657,9 @@ namespace OmenSuperHub.Services {
       try {
         var param = Deserialize<BoolParam>(ReadBody(req));
         if (param == null) return (400, MakeError("Invalid JSON body"));
-        if (param.enabled)
-          OmenHardware.SetMaxFanSpeedOn();
-        else
-          OmenHardware.SetMaxFanSpeedOff();
+        // 最大模式纳入统一仲裁：保护/清灰期间禁止冲突操作，接受后心跳不再覆盖。
+        if (!TrayService.TrySetMaxFanMode(param.enabled))
+          return (409, MakeError("max fan mode conflicts with protection or dust clean"));
         Logger.Info($"API: SetMaxFanSpeed({param.enabled})");
         return (200, $"{{\"success\":true,\"message\":\"Max fan {(param.enabled ? "enabled" : "disabled")}\"}}");
       } catch (Exception ex) { Logger.Error($"HandleSetFanMax: {ex.Message}"); return (500, MakeError(ex.Message)); }
@@ -672,23 +671,26 @@ namespace OmenSuperHub.Services {
 
     private static (int code, string body) HandleSetFanClean(HttpListenerRequest req) {
       try {
-        System.Threading.CancellationToken cancelToken;
-        // ponytail: lock 串行化 CTS 换页 —— 旧实现两个并发 HTTP 线程同过 null 检查后,
-        // 后跑的对已 Dispose 实例 Cancel 抛 ObjectDisposedException(整段 500)。
-        lock (_fanCleanLock) {
-          try { _fanCleanCts?.Cancel(); } catch { }
-          _fanCleanCts?.Dispose();
-          _fanCleanCts = new System.Threading.CancellationTokenSource();
-          cancelToken = _fanCleanCts.Token;
-        }
+        // 先独占；重复请求直接 409，不取消已在执行的任务。
         int dustToken = TrayService.TryBeginFanDustClean();
         if (dustToken < 0)
           return (409, MakeError("fan clean rejected: high-temperature protection active or clean already running"));
+
+        System.Threading.CancellationToken cancelToken;
+        lock (_fanCleanLock) {
+          _fanCleanCts?.Dispose(); // 上一个任务已结束（独占成功后）
+          _fanCleanCts = new System.Threading.CancellationTokenSource();
+          cancelToken = _fanCleanCts.Token;
+        }
         System.Threading.Tasks.Task.Run(async () => {
-          // 清灰为独占窗口，逆转载荷经统一提交；过热时由保护登记中止。
+          // 清灰为独占窗口，逆转载荷经统一提交；每秒检查过热中止/取消，及时结束。
           try {
             TrayService.WriteFanDustCleanLevels();
-            await System.Threading.Tasks.Task.Delay(30000, cancelToken);
+            for (int second = 0; second < FanDustCleanWait.TotalSeconds; second++) {
+              if (FanDustCleanWait.ShouldStop(TrayService.FanDustCleanAbortRequested, cancelToken.IsCancellationRequested))
+                break;
+              await System.Threading.Tasks.Task.Delay(1000, cancelToken);
+            }
           } catch (OperationCanceledException) {
             // Expected during shutdown or new fan clean request
           } catch (Exception ex) {

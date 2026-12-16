@@ -298,13 +298,13 @@ namespace OmenSuperHub {
         // ponytail: 暗影精灵 6 等老机型 WMI BIOS 可能失败,失败时降级到 EC 直接读写
         // (需 PawnIO 驱动; 参考 OmenMon 项目的 EC 寄存器表)
         var result = SendOmenBiosWmi(0x2E, data, 0);
-        if (result != null) return Services.FanWriteAck.Wmi;
-        if (Services.EcFanService.IsAvailable) {
+        bool ecAvailable = Services.EcFanService.IsAvailable;
+        bool ecOk = false;
+        if (result == null && ecAvailable) {
           Logger.Verbose($"[OmenHardware] WMI SetFanLevel failed, EC fallback: {fanSpeed1}%, {fanSpeed2}%");
-          Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
-          return Services.FanWriteAck.EcFallback;
+          ecOk = Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
         }
-        return Services.FanWriteAck.Failed;
+        return Services.FanWriteAckPolicy.Resolve(result != null, ecAvailable, ecOk);
       }
     }
 

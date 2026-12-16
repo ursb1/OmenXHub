@@ -1,0 +1,129 @@
+using System;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using OmenSuperHub.Services;
+
+namespace FanTests {
+  [TestClass]
+  public class F_FinalP0Tests {
+    public TestContext TestContext { get; set; }
+
+    static FanControlConfig Fixed(string control) {
+      return new FanControlConfig { Control = control, Table = "cool", FanSync = true };
+    }
+
+    [TestMethod]
+    public void E13_WriteAck_EcFallbackFailure_IsFailed() {
+      Assert.AreEqual(FanWriteAck.Wmi, FanWriteAckPolicy.Resolve(true, true, false));
+      Assert.AreEqual(FanWriteAck.EcFallback, FanWriteAckPolicy.Resolve(false, true, true));
+      Assert.AreEqual(FanWriteAck.Failed, FanWriteAckPolicy.Resolve(false, true, false));
+      Assert.AreEqual(FanWriteAck.Failed, FanWriteAckPolicy.Resolve(false, false, false));
+      TestContext.WriteLine("E13 EC fallback false -> Failed");
+    }
+
+    [TestMethod]
+    public void E14_DustWait_StopsOnAbort_AndDuplicateDoesNotCancelRunningClean() {
+      Assert.IsFalse(FanDustCleanWait.ShouldStop(false, false));
+      Assert.IsTrue(FanDustCleanWait.ShouldStop(true, false));
+      Assert.IsTrue(FanDustCleanWait.ShouldStop(false, true));
+
+      var loop = new FanControlLoop();
+      int token = loop.TryBeginDustClean();
+      Assert.IsTrue(token > 0);
+      Assert.AreEqual(-1, loop.TryBeginDustClean(), "duplicate clean must be rejected");
+      Assert.IsFalse(loop.DustCleanAbortRequested, "rejected duplicate must not abort the running clean");
+      Assert.IsFalse(loop.TrySetMaxMode(true), "max mode conflicts with dust clean");
+      Assert.IsTrue(loop.EndDustClean(token, true, out _));
+    }
+
+    [TestMethod]
+    public void E15_ManualAndFixed_KeepLossFloor_ButNeverSuppliedIsNotLoss() {
+      var loop = new FanControlLoop();
+      var output = new RecordingFanOutput();
+      var curves = Rig.DefaultCurves();
+
+      var basePlan = Rig.Step(loop, output, Fixed("5000 RPM"),
+        Rig.Temps(true, 60f, gpuPresent: true, gpuFresh: true, gpu: 60f), curves);
+      Assert.AreEqual(50, basePlan.Level1);
+
+      var lost = Rig.Temps(true, 60f, gpuPresent: true, gpuFresh: true, gpu: 45f);
+      lost.CpuStatus = FanTempStatus.ShortLoss;
+      var fixedLow = Rig.Step(loop, output, Fixed("2000 RPM"), lost, curves);
+      TestContext.WriteLine($"E15 fixed 2000 during loss -> {fixedLow.Level1}");
+      Assert.AreEqual(50, fixedLow.Level1, "fixed target must not bypass the confirmed-loss floor");
+
+      var manual = new FanStepInput {
+        Version = loop.Version, NowMs = Rig.NextMs(), Config = Fixed("2000 RPM"), Curves = curves,
+        Temps = lost, HasManual = true, ManualLevel1 = 20, ManualLevel2 = 20
+      };
+      var manualPlan = loop.Step(manual);
+      TestContext.WriteLine($"E15 manual 20 during loss -> {manualPlan.Level1}");
+      Assert.AreEqual(50, manualPlan.Level1, "manual request must not bypass the confirmed-loss floor");
+
+      // 从未供数（NoData）不算失联：允许按请求降档。
+      var never = Rig.Temps(true, 60f, gpuPresent: true, gpuFresh: false);
+      var manualNoData = new FanStepInput {
+        Version = loop.Version, NowMs = Rig.NextMs(), Config = Fixed("2000 RPM"), Curves = curves,
+        Temps = never, HasManual = true, ManualLevel1 = 20, ManualLevel2 = 20
+      };
+      var noDataPlan = loop.Step(manualNoData);
+      TestContext.WriteLine($"E15 manual 20 with GPU no-data -> {noDataPlan.Level1}");
+      Assert.AreEqual(20, noDataPlan.Level1);
+    }
+
+    [TestMethod]
+    public void E16_StaleManualRequest_IsRejected_NotRetriedWithNewVersion() {
+      Assert.IsFalse(FanCommitPolicy.ShouldRetryStale(manualRequest: true));
+      Assert.IsTrue(FanCommitPolicy.ShouldRetryStale(manualRequest: false));
+
+      var loop = new FanControlLoop();
+      var output = new RecordingFanOutput();
+      var curves = Rig.DefaultCurves();
+
+      long staleVersion = loop.Version;
+      var staleManual = new FanStepInput {
+        Version = staleVersion, NowMs = Rig.NextMs(), Config = Fixed("2000 RPM"), Curves = curves,
+        Temps = Rig.Temps(true, 60f), HasManual = true, ManualLevel1 = 20, ManualLevel2 = 20
+      };
+      var stalePlan = loop.Step(staleManual);
+
+      loop.Bump();
+      var outcome = loop.Commit(stalePlan, output);
+      TestContext.WriteLine($"E16 stale manual commit={outcome}, cmds={output.Commands.Count}");
+      Assert.AreEqual(FanCommitOutcome.Stale, outcome);
+      Assert.AreEqual(0, output.Commands.Count, "stale manual request must not reach hardware");
+    }
+
+    [TestMethod]
+    public void E17_MaxMode_IsArbitrated_AndHeartbeatDoesNotOverride() {
+      var loop = new FanControlLoop();
+      var output = new RecordingFanOutput();
+      var curves = Rig.DefaultCurves();
+
+      Assert.IsTrue(loop.TrySetMaxMode(true));
+      var held = Rig.Step(loop, output, Fixed("2000 RPM"), Rig.Temps(true, 60f), curves);
+      TestContext.WriteLine($"E17 heartbeat under max mode write={held.Write}, reason={held.Reason}");
+      Assert.IsFalse(held.Write);
+      Assert.AreEqual("max-mode", held.Reason);
+      Assert.AreEqual(0, output.Commands.Count);
+
+      Assert.IsTrue(loop.TrySetMaxMode(false));
+      var normal = Rig.Step(loop, output, Fixed("2000 RPM"), Rig.Temps(true, 60f), curves);
+      Assert.IsTrue(normal.Write);
+      Assert.AreEqual(20, normal.Level1);
+
+      // 保护期间禁止最大模式；若最大模式已生效，保护进入时强制清除。
+      var protectLoop = new FanControlLoop();
+      Assert.AreEqual(ProtectionAction.Enter, protectLoop.EvaluateProtection(true, true, 96f));
+      Assert.IsFalse(protectLoop.TrySetMaxMode(true));
+
+      var maxThenHeat = new FanControlLoop();
+      Assert.IsTrue(maxThenHeat.TrySetMaxMode(true));
+      Assert.AreEqual(ProtectionAction.Enter, maxThenHeat.EvaluateProtection(true, true, 96f));
+      Assert.IsFalse(maxThenHeat.MaxModeActive, "protection must clear max mode");
+      var protectPlan = maxThenHeat.Step(Rig.Input(maxThenHeat, Fixed("2000 RPM"),
+        Rig.Temps(true, 96f), curves, cpuFresh: true, rawCpu: 96f));
+      Assert.AreEqual("protection", protectPlan.Reason);
+      Assert.IsTrue(protectPlan.Level1 >= 51);
+    }
+  }
+}
