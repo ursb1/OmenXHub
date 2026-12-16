@@ -77,6 +77,7 @@ namespace OmenSuperHub.Services {
       _lastValueCount = 0;
       _firstRun = true;
       HardwareService.InvalidateGpuSamples();
+      HardwareService.InvalidateCpuSamples();
     }
 
     /// <summary>返回当前可用的注册表路径，无 key 表示 HWiNFO 未运行/未启用 Gadget。</summary>
@@ -204,7 +205,8 @@ namespace OmenSuperHub.Services {
     private static void ApplyField(string field, float val) {
       switch (field) {
         case "cpuTemp":
-          HardwareService.CPUTemp = val * HardwareService.RespondSpeed + HardwareService.CPUTemp * (1.0f - HardwareService.RespondSpeed);
+          // 与 LHM 共用校验/来源优先级/单调时间戳；NaN、越界值在这里被拒绝。
+          HardwareService.UpdateCpuTempSample(val, HardwareService.CpuTemperatureSource.HWiNFO);
           break;
         case "gpuTemp":
           HardwareService.UpdateGpuTempSample(val, HardwareService.GpuTemperatureSource.HWiNFO);

@@ -292,7 +292,8 @@ namespace OmenSuperHub.Pages {
 
     void FanMode_SelectionChanged(object s, SelectionChangedEventArgs e) {
       if (_loading) return;
-      TrayService.ResetAutoProtect();
+      // 用户切换模式时作废旧 tick，但保护状态继续生效（退出时应用最新选择）。
+      TrayService.NotifyFanConfigChanged();
       int mode = FanModeCombo.SelectedIndex;
       if (mode == 0) {
         ConfigService.FanControl = "";
@@ -329,7 +330,8 @@ namespace OmenSuperHub.Pages {
       int rpm = FanService.ParseFanRpm(ConfigService.FanControl);
       ConfigService.FanControl = rpm + " RPM";
       SetMaxFanSpeedOff();
-      TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+      if (!TrayService.AutoProtectActive)
+        TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
       _initRpm = rpm;
     }
     _loading = true;
@@ -374,10 +376,13 @@ namespace OmenSuperHub.Pages {
         TrayService.fanControlTimer?.Change(0, 1000);
       } else if (mode == 4) {
         Views.OsdWindow.ShowFanModeOsd(ConfigService.FanControl);
-        TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
         int rpm = FanService.ParseFanRpm(ConfigService.FanControl);
-        SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
-        SetFanLevel(rpm / 100, rpm / 100, fan3: OmenHardware.IsThreeFan());
+        if (!TrayService.AutoProtectActive) {
+          // 保护期间保留心跳，由下一次保护写入取 max，禁止这里直接把高转速降下来。
+          TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+          SetFanLevel(0, 0, fan3: OmenHardware.IsThreeFan());
+          SetFanLevel(rpm / 100, rpm / 100, fan3: OmenHardware.IsThreeFan());
+        }
       }
       // ponytail: 内置预设的风扇档(含手动/固定 RPM)是临时绑定,不持久化到预设子键——
       // 切走/重启回到预设 FanTable 默认(Extreme=cool/GpuPriority=balanced/LightUse=silent)。
@@ -414,11 +419,14 @@ namespace OmenSuperHub.Pages {
     void FanSyncToggle_Changed(object sender, RoutedEventArgs e) {
       ConfigService.FanSync = FanSyncToggle.IsChecked == true;
       ConfigService.Save("FanSync");
+      // 同步模式改变后立即按新输入重算，不沿用旧 EMA/迟滞参考。
+      FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
     }
 
     void IrFanCurveToggle_Changed(object sender, RoutedEventArgs e) {
       ConfigService.UseIrForFanCurve = IrFanCurveToggle.IsChecked == true;
       ConfigService.Save("UseIrForFanCurve");
+      FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
     }
 
     void SmartIdleLambdaToggle_Changed(object sender, RoutedEventArgs e) {
@@ -543,15 +551,8 @@ namespace OmenSuperHub.Pages {
     // _curvePoints 指向快照。FanCurveSel_Changed(fan3 分支)与 LoadPresetCurvePoints
     // (fan3 tab 激活时切预设/切模式)共用,保证槽位不被 CPU 数据污染。
     void ReloadFan3Snapshot() {
-      FanService.LoadFan3CurveIntoMap(_currentPresetKey);
-      if (FanService.Fan3TempFanMap.Count == 0) {
-        foreach (var (temp, rpm) in new[] { ((float)40, 1500), ((float)60, 2200), ((float)80, 3400), ((float)95, 4800) })
-          FanService.Fan3TempFanMap[temp] = new List<int> { rpm };
-      }
-      _curvePoints = FanService.Fan3TempFanMap
-        .OrderBy(kv => kv.Key)
-        .SelectMany(kv => kv.Value.Select(rpm => (kv.Key, rpm)))
-        .ToList();
+      // 只生成编辑草稿：打开第三扇页不得改写 Fan3TempFanMap / 运行曲线。
+      _curvePoints = FanService.BuildFan3Draft(_currentPresetKey);
     }
 
     // ponytail: 「应用」按钮 —— 解决 smart 模式下新曲线"切配置才生效"的问题:
@@ -920,19 +921,24 @@ namespace OmenSuperHub.Pages {
             // R15/BUG-R15-2: 对照下方标准路径 —— 旧实现无 try/finally,倒计时/WMI 任一步抛
             // 异常(未观察任务异常被静默吞)→ SetLegacyCleanCreek(false) 永不执行,风扇停在
             // 逆转状态。finally 兜底恢复,恢复本身再防抛。
+            TrayService.BumpFanWriteVersion();
+            TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             try {
               OmenHardware.SetLegacyCleanCreek(true);
               await RunDustCleaningCountdownAsync();
             } finally {
               try { OmenHardware.SetLegacyCleanCreek(false); } catch (Exception ex) { Logger.Error($"CleanCreek legacy restore: {ex.Message}"); }
+              TrayService.BumpFanWriteVersion();
+              TrayService.fanControlTimer?.Change(0, 1000);
             }
           });
         }
       } else if (OmenHardware.IsCleanCreekSupported()) {
         if (DialogHelper.OkCancel(Strings.CleanCreekConfirmMessage, Strings.CleanCreekTitle)) {
           System.Threading.Tasks.Task.Run(async () => {
-            // ponytail: 除尘期间暂停风扇心跳 —— 心跳每秒写正常转速,会覆盖 +128 逆转字节,
-            // 30s 清灰流程里两者互相打架导致逆转时断时续。结束/异常均恢复心跳。
+            // 除尘期间暂停风扇心跳 —— 心跳每秒写正常转速,会覆盖 +128 逆转字节。
+            // 版本递增使已在途的旧 tick 无法提交；结束/异常均恢复心跳。
+            TrayService.BumpFanWriteVersion();
             TrayService.fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             try {
               // 三扇机第 3 扇(caps[2] 支持时)同样 +128 逆转;双风机 IsThreeFan()=false 载荷不变。
@@ -940,6 +946,7 @@ namespace OmenSuperHub.Pages {
               await RunDustCleaningCountdownAsync();
               SetFanLevel(0, 0);
             } finally {
+              TrayService.BumpFanWriteVersion();
               TrayService.fanControlTimer?.Change(0, 1000);
             }
           });

@@ -39,11 +39,28 @@ namespace OmenSuperHub.Services {
     static string _savedFanControl;
     static string _savedFanTable;
     static bool _autoProtectActive;
+    static bool _fanConfigChangedDuringProtection;
+    static int? _lastFan3Level;
+    // 最后一次成功提交的档位：MonitorFan 关闭时 FanSpeedNow 不会刷新，保护仍需知道当前输出。
+    static readonly int[] _lastWrittenLevels = { -1, -1, -1 };
+    static readonly FanWriteGate _fanWriteGate = new FanWriteGate();
     static string _dataLocalizeDir;
+    public static bool AutoProtectActive => _autoProtectActive;
+    /// <summary>模式/预设变化时递增版本，使已开始但未提交的旧 tick 失效。</summary>
+    public static void BumpFanWriteVersion() {
+      _lastFan3Level = null;
+      _fanWriteGate.Bump();
+    }
+    /// <summary>用户主动改模式/预设：除作废旧 tick 外，保护退出时应采用该最新选择。</summary>
+    public static void NotifyFanConfigChanged() {
+      if (_autoProtectActive) _fanConfigChangedDuringProtection = true;
+      BumpFanWriteVersion();
+    }
     public static void ResetAutoProtect() {
       _autoProtectActive = false;
       _savedFanControl = null;
       _savedFanTable = null;
+      _fanWriteGate.Bump();
     }
     static System.Windows.Controls.ContextMenu wpfContextMenu;
     public static int countDB = 0, countDBInit = 5, tryTimes = 0, CPULimitDB = 25;
@@ -397,65 +414,70 @@ namespace OmenSuperHub.Services {
       }
     }
 
-    // Auto fan protect: if CPU >95°C and fans are fixed <75%, switch to auto+cool
-    // Save previous fan state so it can be restored on cooldown
-    // ponytail: Don't persist to registry — protection is temporary, user's config stays intact
-    // BUG FIX: Trigger requires toggle ON, but restore runs regardless so active sessions can unwind
+    // Auto fan protect: 新鲜原始 CPU 温度 >95°C 时进入，<80°C 退出。
+    // 覆盖固定/自动/智能全部模式；不依赖 MonitorFan，也不受 75 档上限约束。
+    // 保护仅改变运行时输出，不写注册表/曲线文件；失联不会自动解除。
     static void CheckAutoFanProtect() {
       bool fanProtectOn = ConfigService.AutoFanProtect == "on";
-      if (fanProtectOn && HardwareService.MonitorFan && HardwareService.CPUTemp > 0) {
-        // ponytail: 对齐 OSH 参考实现 —— 只对固定 RPM/百分比模式触发自动保护,
-        // 不影响 smart/custom/silent/cool/auto 模式。
-        bool isFixedRpm = FanService.IsFixedRpm(ConfigService.FanControl);
-        if (!_autoProtectActive && isFixedRpm
-            && HardwareService.CPUTemp > 95 && HardwareService.FanSpeedNow != null) {
-          int maxSpeed = 0;
-          foreach (int s in HardwareService.FanSpeedNow) { if (s > maxSpeed) maxSpeed = s; }
-          if (maxSpeed >= 0 && maxSpeed < 75) {
-            _savedFanControl = ConfigService.FanControl;
-            _savedFanTable = ConfigService.FanTable;
-            _autoProtectActive = true;
-            SetMaxFanSpeedOff();
-            fanControlTimer.Change(0, 1000);
-            ConfigService.FanControl = "auto";
-            ConfigService.FanTable = "cool";
-            // ponytail: no ConfigService.Save() — don't persist temp protection to registry
-            FanService.LoadFanConfig("cool.txt");
-            Logger.Info("Auto fan protect: CPU>95°C with fixed fan, switched to auto+cool");
-            _trayHelperRef?.ShowBalloonTip("高温自动保护", "CPU温度>95°C，已强制切换为降温曲线", 3000);
-          }
-        }
-      }
-      // Cooldown/restore: runs even if toggle was turned off mid-protection
-      if (_autoProtectActive && (fanProtectOn == false || HardwareService.CPUTemp < 80)) {
+      bool cpuFresh = HardwareService.TryGetFreshCpuTemp(out float rawCpu);
+      var action = FanProtectionPolicy.Evaluate(fanProtectOn, _autoProtectActive, cpuFresh, rawCpu);
+
+      if (action == ProtectionAction.Enter) {
+        _savedFanControl = ConfigService.FanControl;
+        _savedFanTable = ConfigService.FanTable;
+        _autoProtectActive = true;
+        _fanConfigChangedDuringProtection = false;
+        _fanWriteGate.Bump();   // 进入保护立即作废旧 tick
+        ConfigService.FanControl = "auto";
+        ConfigService.FanTable = "cool";
+        FanService.ApplyProtectionCurve();
+        SetMaxFanSpeedOff();
+        fanControlTimer?.Change(0, 1000);
+        Logger.Info("Auto fan protect: raw CPU>95°C, switched to auto+cool");
+        _trayHelperRef?.ShowBalloonTip("高温自动保护", "CPU温度>95°C，已强制切换为降温曲线", 3000);
+      } else if (action == ProtectionAction.Exit) {
         _autoProtectActive = false;
-        if (!string.IsNullOrEmpty(_savedFanControl)) {
-          ConfigService.FanControl = _savedFanControl;
-	  ConfigService.FanTable = _savedFanTable;
-	  // ponytail: no ConfigService.Save() — protection state was never persisted, so nothing to restore
-          // Re-apply the saved fan mode
-          if (_savedFanControl == "silent" || _savedFanControl == "") {
-            FanService.LoadFanConfig((_savedFanTable ?? "silent") + ".txt");
-            SetMaxFanSpeedOff();
-            fanControlTimer.Change(0, 1000);
-          } else if (_savedFanControl == "smart" || _savedFanControl == "custom") {
-            SetMaxFanSpeedOff();
-            fanControlTimer.Change(0, 1000);
-          } else if (_savedFanControl.EndsWith("%") || _savedFanControl.EndsWith(" RPM")) {
-            int pct;
-            if (_savedFanControl.EndsWith("%"))
-              int.TryParse(_savedFanControl.TrimEnd('%'), out pct);
-            else
-              pct = FanService.ParseFanRpm(_savedFanControl) / 100;
-            SetMaxFanSpeedOff();
-            OmenHardware.SetFanLevel(pct, pct, fan3: OmenHardware.IsThreeFan());
-            fanControlTimer.Change(Timeout.Infinite, Timeout.Infinite);
-          }
-          _savedFanControl = null;
-          _savedFanTable = null;
-          Logger.Info("Auto fan protect: CPU cooled to <80°C (or protection disabled), restored fan config");
-        }
+        _fanWriteGate.Bump();
+        FanProtectionPolicy.ResolveExitTarget(ConfigService.FanControl, ConfigService.FanTable,
+          _savedFanControl, _savedFanTable, "auto", "cool", _fanConfigChangedDuringProtection,
+          out string control, out string table);
+        ConfigService.FanControl = control;
+        ConfigService.FanTable = table;
+        _savedFanControl = null;
+        _savedFanTable = null;
+        _fanConfigChangedDuringProtection = false;
+        ApplyFanRuntime();
+        Logger.Info("Auto fan protect: CPU cooled to <80°C (or protection disabled), applied latest selection");
+      } else if (_autoProtectActive) {
+        // 保护中用户切到固定档会停掉心跳；保护仍须继续，恢复 1s 写入。
+        fanControlTimer?.Change(0, 1000);
       }
+    }
+
+    /// <summary>按当前 ConfigService 选择重新加载曲线/定时器，不写注册表。</summary>
+    static void ApplyFanRuntime() {
+      string control = ConfigService.FanControl ?? "";
+      string table = ConfigService.FanTable ?? "";
+      if (control == "smart" || control == "custom") {
+        FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
+        FanService.ApplyPresetCurve(ConfigService.Preset);
+        SetMaxFanSpeedOff();
+        fanControlTimer?.Change(0, 1000);
+        return;
+      }
+      if (control.EndsWith("%") || control.EndsWith(" RPM") || control.Contains("max")) {
+        int pct = 100;
+        if (control.EndsWith("%")) int.TryParse(control.TrimEnd('%'), out pct);
+        else if (!control.Contains("max")) pct = FanService.ParseFanRpm(control) / 100;
+        SetMaxFanSpeedOff();
+        OmenHardware.SetFanLevel(pct, pct, fan3: OmenHardware.IsThreeFan());
+        fanControlTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        return;
+      }
+      string file = table == "cool" ? "cool.txt" : table == "balanced" ? "balanced.txt" : "silent.txt";
+      FanService.LoadFanConfig(file);
+      SetMaxFanSpeedOff();
+      fanControlTimer?.Change(0, 1000);
     }
 
     // ponytail: tick 线程池 → UI 线程弹窗桥。UpdateTooltip 在 System.Timers.Timer 的线程池
@@ -573,29 +595,48 @@ namespace OmenSuperHub.Services {
       fanControlTimer = new System.Threading.Timer((e) => {
         if (System.Threading.Interlocked.Exchange(ref _fanTickRunning, 1) != 0) return;
         try {
-        int fanSpeed1, fanSpeed2;
-        // ponytail: FanSync 开启时,两条路径内部已用 max(CPU,GPU) 算出同源 RPM。
-        // 这里再 fanSpeed2 = fanSpeed1 是一次 EC 写入前的防御性兜底,防止
-        // 两条独立路径的 EMA/插值偶尔抖动一帧造成 RPM 差异。FanSync 关闭时
-        // 两把风扇按各自 CPU/GPU 温度独立计算。
-        if (ConfigService.FanControl == "smart" || ConfigService.FanControl == "custom") {
-          fanSpeed1 = FanService.GetSmartFanSpeed(0) / 100;
-          fanSpeed2 = ConfigService.FanSync ? fanSpeed1 : FanService.GetSmartFanSpeed(1) / 100;
-        } else {
-          fanSpeed1 = FanService.GetFanSpeedForTemperature(0) / 100;
-          fanSpeed2 = ConfigService.FanSync ? fanSpeed1 : FanService.GetFanSpeedForTemperature(1) / 100;
+        // 版本在模式切换/保护/清灰时递增；本 tick 计算完成后若已过期则丢弃，防止旧回调反写。
+        long version = _fanWriteGate.CurrentVersion;
+        bool is3Fan = OmenHardware.IsThreeFan();
+        int fanLevel1, fanLevel2;
+        int? fan3Level = null;
+        bool hasOutput = TryComputeFanLevels(out fanLevel1, out fanLevel2);
+        if (is3Fan && FanService.HasFan3Curve) {
+          int rpm3 = FanService.GetFan3Speed();
+          if (rpm3 >= 0) fan3Level = FanLevelEncoder.RpmToLevel(rpm3);
+          else if (_lastFan3Level.HasValue) fan3Level = _lastFan3Level; // 丢样保持上一有效目标
         }
-        // ponytail: AMD EC 需要每 tick 保活，否则 ~3 秒后回退到 BIOS 风扇表。
-        // SetMaxFanSpeedOff(0x27) 通知 EC "保持在软件控制模式"，
-        // 后面 SetFanLevel(0x2E) 设目标转速。去掉 speed guard ——
-        // 无条件每 1s 写入一次，确保 AMD EC 不超时回退。
-        SetMaxFanSpeedOff();
-        // ponytail: 三扇机优先独立第三扇曲线(GetFan3Speed 返回 -1 = 未配曲线,
-        // 传 null 回退 OSH 均值跟随);双风机 IsThreeFan()=false,载荷仍 2 字节。
-        int? fan3Speed = OmenHardware.IsThreeFan() ? FanService.GetFan3Speed() : null;
-        SetFanLevel(fanSpeed1, fanSpeed2, fan3Speed);
+        if (_autoProtectActive) {
+          float protectionTemp = HardwareService.RawCpuTemp;
+          int protection1 = FanService.GetProtectionFanSpeed(0, protectionTemp) / 100;
+          int protection2 = FanService.GetProtectionFanSpeed(1, protectionTemp) / 100;
+          int protection3 = FanService.GetProtectionFanSpeed(2, protectionTemp) / 100;
+          fanLevel1 = FanProtectionPolicy.ProtectedLevel(fanLevel1, protection1, CurrentFanLevel(0));
+          fanLevel2 = FanProtectionPolicy.ProtectedLevel(fanLevel2, protection2, CurrentFanLevel(1));
+          if (is3Fan) {
+            int normal3 = fan3Level ?? (fanLevel1 + fanLevel2) / 2;
+            fan3Level = FanProtectionPolicy.ProtectedLevel(normal3, protection3, CurrentFanLevel(2));
+          }
+          hasOutput = true; // 保护期间正常温度暂时丢样也要继续输出保护目标
+        }
+        if (!hasOutput) {
+          // 冷启动/无可靠回退：只做 EC 保活，不写 0、不猜目标；已有输出保持不变。
+          Logger.Warn("[TrayService] fan target held: no fresh temperature or valid fallback");
+          SetMaxFanSpeedOff();
+          return;
+        }
+        bool committed = _fanWriteGate.TryWrite(version, () => {
+          SetMaxFanSpeedOff();
+          if (is3Fan) SetFanLevel(fanLevel1, fanLevel2, fan3Level, threeFanChannels: true);
+          else SetFanLevel(fanLevel1, fanLevel2);
+        });
+        if (!committed) return;
+        _lastWrittenLevels[0] = fanLevel1;
+        _lastWrittenLevels[1] = fanLevel2;
+        _lastWrittenLevels[2] = fan3Level ?? (fanLevel1 + fanLevel2) / 2;
+        if (is3Fan && fan3Level.HasValue) _lastFan3Level = fan3Level;
         if (!HardwareService.MonitorFan)
-          HardwareService.UpdateFanSpeed(new[] { fanSpeed1, fanSpeed2, fan3Speed ?? fanSpeed1 });
+          HardwareService.UpdateFanSpeed(new[] { fanLevel1, fanLevel2, fan3Level ?? fanLevel1 });
         } catch (Exception ex) {
           // ponytail: Threading.Timer 回调未捕获异常会终止进程 —— 此回调每 1s 跑,
           // 内含 WMI/EC 写入与配置读取,任一处抛异常都不能让整机控制中心崩掉。
@@ -615,6 +656,41 @@ namespace OmenSuperHub.Services {
       checkFloatingTimer.Interval = TimeSpan.FromMilliseconds(2000);
       checkFloatingTimer.Tick += (s, e) => HandleFloatingBarToggle();
       checkFloatingTimer.Start();
+    }
+
+    /// <summary>按当前模式计算两扇正常档位；返回 false 表示没有可靠温度目标。</summary>
+    static bool TryComputeFanLevels(out int level1, out int level2) {
+      level1 = 0;
+      level2 = 0;
+      string control = ConfigService.FanControl ?? "";
+      if (control == "smart" || control == "custom") {
+        FanService.BeginSmartFanTick(); // 两扇共享温度/配置快照与同一 dt
+        bool ok1 = FanService.TryGetSmartFanSpeed(0, out int rpm1);
+        bool ok2 = FanService.TryGetSmartFanSpeed(1, out int rpm2);
+        if (ok1) level1 = FanLevelEncoder.RpmToLevel(rpm1);
+        if (ok2) level2 = FanLevelEncoder.RpmToLevel(rpm2);
+        if (ConfigService.FanSync && ok1) level2 = level1;
+        return ok1 && ok2;
+      }
+      if (FanService.IsFixedRpm(control) || control.Contains("max")) {
+        int rpm = control.Contains("max") ? 10000 : FanService.ParseFanRpm(control);
+        level1 = level2 = FanLevelEncoder.RpmToLevel(rpm);
+        return true;
+      }
+      // 自动档：温度不新鲜时保持上一 EC 目标，不因缺值降速。
+      if (!FanService.HasUsableFanTemperature(0) || !FanService.HasUsableFanTemperature(1))
+        return false;
+      level1 = FanLevelEncoder.RpmToLevel(FanService.GetFanSpeedForTemperature(0));
+      level2 = ConfigService.FanSync ? level1 : FanLevelEncoder.RpmToLevel(FanService.GetFanSpeedForTemperature(1));
+      return true;
+    }
+
+    static int CurrentFanLevel(int index) {
+      if (index < 0 || index >= _lastWrittenLevels.Length) return 0;
+      int reported = 0;
+      var values = HardwareService.FanSpeedNow;
+      if (values != null && index < values.Count && values[index] > 0) reported = values[index];
+      return Math.Max(reported, _lastWrittenLevels[index]);
     }
 
     static void OptimiseSchedule() {
@@ -1022,6 +1098,8 @@ namespace OmenSuperHub.Services {
     // ══════════════════════════════════════════════════════
     public static void OnPowerChange(object s, Microsoft.Win32.PowerModeChangedEventArgs e) {
       if (e.Mode == Microsoft.Win32.PowerModes.Resume) {
+        // 唤醒后旧温度样本不可作为决策依据，必须等新样本。
+        HardwareService.InvalidateTemperatureSamples();
         SendOmenBiosWmi(0x10, new byte[] { 0x00, 0x00, 0x00, 0x00 }, 4);
         tooltipUpdateTimer.Start();
         countRestore = 3;

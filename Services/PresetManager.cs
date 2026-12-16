@@ -431,6 +431,8 @@ namespace OmenSuperHub.Services {
       // 自定义预设的完整风扇绑定(含手动)走 LoadCustomPreset 的 JSON 恢复,不在此处。
       // 1. 写入 ConfigService (1.1 始终写入，1.2 仅自定义)
       ApplyPresetData(data);
+      // 预设切换立即作废在途风扇 tick，避免旧模式写入覆盖新预设。
+      TrayService.NotifyFanConfigChanged();
 
       // 2. 同步自定义预设名到 ConfigService
       if (data.IsFromCustomSubkey && !string.IsNullOrEmpty(data.CustomPresetName)) {

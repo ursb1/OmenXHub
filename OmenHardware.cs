@@ -265,39 +265,36 @@ namespace OmenSuperHub {
       SetFanLevelInternal(fanSpeed1, fanSpeed2, fanSpeed3, false, fanSpeed3.HasValue);
     }
 
-    // R15/BUG-R15-1: EC 风扇槽位是 byte,调用方传百分比(0-100)。旧实现直接 (byte) 强转,
-    // 负值走补码截断(-1 → 0xFF=255,向 EC 写"最高速",与语义完全相反),>255 截断。
-    // 纯防御钳位:合法 0-100 值原样通过,仅拦截越界输入,零回归。
-    static byte ClampFanByte(int v) => (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
+    // 明确区分“硬件三通道数”与“可选第三扇目标”：三扇机未配独立曲线时
+    // fanSpeed3=null 仍必须写 3 字节（均值跟随），不能退化成双扇载荷。
+    public static void SetFanLevel(int fanSpeed1, int fanSpeed2, int? fanSpeed3, bool threeFanChannels) {
+      SetFanLevelInternal(fanSpeed1, fanSpeed2, fanSpeed3, false, threeFanChannels);
+    }
+
+    // EC 档位钳位已下沉到 FanLevelEncoder.ClampLevel（负值 → 0，绝不补码成 0xFF）。
+    static readonly object _fanWriteSync = new object();
 
     static void SetFanLevelInternal(int fanSpeed1, int fanSpeed2, int? fanSpeed3, bool fanClean, bool fan3) {
-      byte[] data = new byte[fan3 ? 3 : 2];
+      byte[] data;
       if (fanClean) {
         GetFanType(out var types, out var capabilities);
         var caps = capabilities.Take(types.Count).ToList();
         // R15/BUG: GetFanType 返回空(WMI 未就绪/失败)时 caps 可能不足 2-3 项,旧实现 caps[0..2]
         // 直接越界。边界安全索引:槽位缺失按"该扇不支持逆转"处理 → 写正常转速(比盲发 +128 安全)。
-        bool Cap(int i) => i < caps.Count && caps[i];
-        data[0] = ClampFanByte(Cap(0) ? fanSpeed1 + 128 : fanSpeed1);
-        data[1] = ClampFanByte(Cap(1) ? fanSpeed2 + 128 : fanSpeed2);
-        if (fan3) {
-          int v = fanSpeed3 ?? (fanSpeed1 + fanSpeed2) / 2;
-          data[2] = ClampFanByte(Cap(2) ? v + 128 : v);
-        }
+        data = Services.FanLevelEncoder.BuildPayload(fanSpeed1, fanSpeed2, fanSpeed3, fan3, true,
+          i => i < caps.Count && caps[i]);
       } else {
-        data[0] = ClampFanByte(fanSpeed1);
-        data[1] = ClampFanByte(fanSpeed2);
-        if (fan3) {
-          int v = fanSpeed3 ?? (fanSpeed1 + fanSpeed2) / 2;
-          data[2] = ClampFanByte(v);
-        }
+        data = Services.FanLevelEncoder.BuildPayload(fanSpeed1, fanSpeed2, fanSpeed3, fan3, false, null);
       }
-      // ponytail: 暗影精灵 6 等老机型 WMI BIOS 可能失败,失败时降级到 EC 直接读写
-      // (需 PawnIO 驱动; 参考 OmenMon 项目的 EC 寄存器表)
-      var result = SendOmenBiosWmi(0x2E, data, 0);
-      if (result == null && Services.EcFanService.IsAvailable) {
-        Logger.Verbose($"[OmenHardware] WMI SetFanLevel failed, EC fallback: {fanSpeed1}%, {fanSpeed2}%");
-        Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
+      // 串行化 0x2E 写入:正常心跳、保护、清灰不得在 EC 侧交错。
+      lock (_fanWriteSync) {
+        // ponytail: 暗影精灵 6 等老机型 WMI BIOS 可能失败,失败时降级到 EC 直接读写
+        // (需 PawnIO 驱动; 参考 OmenMon 项目的 EC 寄存器表)
+        var result = SendOmenBiosWmi(0x2E, data, 0);
+        if (result == null && Services.EcFanService.IsAvailable) {
+          Logger.Verbose($"[OmenHardware] WMI SetFanLevel failed, EC fallback: {fanSpeed1}%, {fanSpeed2}%");
+          Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
+        }
       }
     }
 

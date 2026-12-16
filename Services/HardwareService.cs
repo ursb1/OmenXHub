@@ -20,8 +20,14 @@ namespace OmenSuperHub.Services {
     // ═══════════════════════════════════════════════════════
     // Hardware State (thread-safe)
     // ═══════════════════════════════════════════════════════
-    static float _cpuTemp = 50;
+    // -1 = 尚无有效样本。旧实现以 50°C 伪造冷启动温度，会把风扇/保护带进错误决策。
+    static float _cpuTemp = -1;
     public static float CPUTemp { get { lock (_lock) return _cpuTemp; } set { lock (_lock) _cpuTemp = value; } }
+    public enum CpuTemperatureSource { None = 0, HWiNFO = 1, LibreHardwareMonitor = 2 }
+    static readonly TemperatureTracker _cpuTracker = new TemperatureTracker(3, 10);
+    static readonly TemperatureTracker _irTracker = new TemperatureTracker(3, 10);
+    static int _cpuTempSource;
+    static bool _cpuSmoothed;
     // ponytail: IR(红外)温度 — 经 OMEN WMI 0x23 通道读,参与官方三路风扇 max(cpu,gpu,ir)。
     // 负值=未读到(该机型无 IR 传感器),风扇侧 max 时天然被忽略,行为与未支持机型一致。
     static float _irTemp = -1;
@@ -224,6 +230,102 @@ namespace OmenSuperHub.Services {
       _gpuPowerDisplay = 0;
     }
 
+    // ═══════════════════════════════════════════════════════
+    // CPU / IR 温度采样：来源优先级 + 单调时间戳 + 非法值拒绝
+    // ═══════════════════════════════════════════════════════
+    public static bool CpuTempFresh =>
+      _cpuTracker.TryRead(MonotonicClock.NowMs, out _, out FanTempStatus st) && st == FanTempStatus.Fresh;
+
+    public static bool TryGetFreshCpuTemp(out float value) {
+      bool fresh = _cpuTracker.TryRead(MonotonicClock.NowMs, out value, out FanTempStatus st)
+        && st == FanTempStatus.Fresh;
+      if (!fresh) value = -1;
+      return fresh;
+    }
+
+    public static FanTempStatus GetCpuTempStatus(out float value) {
+      _cpuTracker.TryRead(MonotonicClock.NowMs, out value, out FanTempStatus st);
+      return st;
+    }
+
+    public static FanTempStatus GetGpuTempStatus(out float value) {
+      value = -1;
+      if (!MonitorGPU || !GpuTargetAvailable) return FanTempStatus.NoData;
+      if (_lastGpuTempSampleUtc == DateTime.MinValue) return FanTempStatus.NoData;
+      value = _rawGpuTemp;
+      if (GpuTempFresh) return FanTempStatus.Fresh;
+      double age = (DateTime.UtcNow - _lastGpuTempSampleUtc).TotalSeconds;
+      return age <= 10 ? FanTempStatus.ShortLoss : FanTempStatus.SustainedLoss;
+    }
+
+    public static bool GpuTempLost => MonitorGPU && GpuTargetAvailable && !GpuTempFresh;
+
+    public static FanTempStatus GetIrTempStatus(out float value) {
+      _irTracker.TryRead(MonotonicClock.NowMs, out value, out FanTempStatus st);
+      return st;
+    }
+
+    /// <summary>HWiNFO 与 LHM 统一入口：非法值不刷新时间戳；切源时重置平滑值。</summary>
+    public static bool UpdateCpuTempSample(float value, CpuTemperatureSource source) {
+      long now = MonotonicClock.NowMs;
+      int oldSource = _cpuTempSource;
+      if (!_cpuTracker.TryPublish(value, (int)source, now)) return false;
+      _rawCpuTemp = value;
+      if (oldSource != (int)source || !_cpuSmoothed) {
+        CPUTemp = value;
+        _cpuSmoothed = true;
+      } else {
+        CPUTemp = value * RespondSpeed + CPUTemp * (1.0f - RespondSpeed);
+      }
+      _cpuTempSource = (int)source;
+      return true;
+    }
+
+    public static void InvalidateCpuSamples() {
+      _cpuTracker.Invalidate();
+      _cpuTempSource = 0;
+      _cpuSmoothed = false;
+    }
+
+    /// <summary>切源/唤醒：CPU 与 IR 旧样本全部失效，下一轮重新采样。</summary>
+    public static void InvalidateTemperatureSamples() {
+      InvalidateCpuSamples();
+      _irTracker.Invalidate();
+      _rawIrTemp = -1;
+      IrTemp = -1;
+    }
+
+    /// <summary>仓库既有且机型可验证的保守回退：环境温拟合。失败返回 false。</summary>
+    public static bool TryGetAmbientFallback(out float value) {
+      try {
+        value = OmenHardware.GetFittingTemperature();
+        return value > 0;
+      } catch {
+        value = -1;
+        return false;
+      }
+    }
+
+    /// <summary>HWiNFO 主源断流时，仅补采 CPU 温度；GPU/功耗仍由 HWiNFO 与 NVAPI 路径负责。</summary>
+    static void PollLibreCpuTemperatureFallback() {
+      foreach (LibreIHardware hardware in LibreComputer.Hardware) {
+        if (hardware.HardwareType != LibreHardwareType.Cpu) continue;
+        try {
+          hardware.Update();
+          foreach (LibreISensor sensor in hardware.Sensors) {
+            if (sensor.SensorType != LibreSensorType.Temperature || sensor.Value == null) continue;
+            if (!(sensor.Name.Contains("Package") || sensor.Name.Contains("Tctl/Tdie") || sensor.Name.Contains("Tdie"))) continue;
+            int value = (int)sensor.Value.GetValueOrDefault();
+            if (value >= 15 && value <= 120) {
+              UpdateCpuTempSample(value, CpuTemperatureSource.LibreHardwareMonitor);
+              return;
+            }
+          }
+        } catch { }
+        return;
+      }
+    }
+
     public static void QueryHardware() {
       // ponytail: 用 UtcNow 而非 Now —— 与同文件 GpuTempFresh/GpuPowerFresh(188/189) 及
       // TrayService 的 UtcNow 新鲜度判断一致;DateTime.Now 在夏令时切换/系统时钟回拨时
@@ -263,7 +365,8 @@ namespace OmenSuperHub.Services {
           UpdateGpuTempSample(nvmlTemp, GpuTemperatureSource.NvidiaNvml);
       }
       if (ConfigService.HWiNFOReadEnabled) {
-        // HWiNFO 后台读取；前三层新鲜时其温度写入会被优先级守卫拒绝。
+        // HWiNFO 是主源；断流超过新鲜窗口后，用 LHM 只补 CPU 温度，避免冻结在旧值。
+        if (!CpuTempFresh) PollLibreCpuTemperatureFallback();
         goto afterLibre;
       }
 
@@ -368,13 +471,10 @@ namespace OmenSuperHub.Services {
       CPUClock = snapCpuClock;
       GPUClock = snapGpuClock;
 
-      float tempCPU = 50;
-      // ponytail: reject physically impossible temps (<15°C or >120°C) to prevent
-      // sensor glitches from polluting EMA and triggering wrong fan behavior
+      // 读到才发布；读不到保持上一有效样本（时间戳不刷新 → 决策层按新鲜度降级）。
+      // 不再用 50°C 伪造缺失样本。
       if (libreTempCPU >= 15 && libreTempCPU <= 120)
-        tempCPU = libreTempCPU;
-      _rawCpuTemp = tempCPU;
-      CPUTemp = tempCPU * RespondSpeed + CPUTemp * (1.0f - RespondSpeed);
+        UpdateCpuTempSample(libreTempCPU, CpuTemperatureSource.LibreHardwareMonitor);
 
       // ponytail: 额外传感器 EMA 平滑(同 CPU/GPU 口径,1~120°C 钳位)。只有本轮读到才更新,
       // 读不到保留上次平滑值,避免 LHM 间歇读到 null 让 UI 抖为 "-"。
@@ -397,7 +497,7 @@ namespace OmenSuperHub.Services {
       // 保证 IR 数据始终可供 UI 缓存与风扇曲线使用。
       {
         int ir = OmenHardware.GetSensorTemperature(0);
-        if (ir >= 1 && ir <= 120) {
+        if (_irTracker.TryPublish(ir, 1, MonotonicClock.NowMs)) {
           _rawIrTemp = ir;
           float prev = IrTemp;
           IrTemp = (prev < 0) ? ir : ir * RespondSpeed + prev * (1.0f - RespondSpeed);
@@ -511,7 +611,12 @@ namespace OmenSuperHub.Services {
     public static float RawCpuTemp => _rawCpuTemp;
     public static float RawGpuTemp => TryGetFreshGpuTemp(out _)
       && _rawGpuTemp >= 15 && _rawGpuTemp <= 120 ? _rawGpuTemp : RawCpuTemp;
-    public static float RawIrTemp => _rawIrTemp;
+    public static float RawIrTemp {
+      get {
+        _irTracker.TryRead(MonotonicClock.NowMs, out float value, out FanTempStatus status);
+        return status == FanTempStatus.Fresh ? value : -1;
+      }
+    }
 
     // ponytail: CPU 功耗显示上限 300W —— 传感器偶发读到荒谬值(如 5000W)会误导用户。
     // 仅约束显示,不影响 CPUPower 内部逻辑(风扇/GPU 自动启停仍用原始值)。
@@ -523,7 +628,7 @@ namespace OmenSuperHub.Services {
     const float GpuPowerDisplayMaxW = 400f;
     public static float GetDisplayGpuPower() => GpuPowerUsable
       ? Math.Min(Math.Max(_gpuPowerDisplay, 0), GpuPowerDisplayMaxW) : 0;
-    static float _rawCpuTemp, _rawGpuTemp, _rawIrTemp = -1;
+    static float _rawCpuTemp = -1, _rawGpuTemp, _rawIrTemp = -1;
 
     // ponytail: 最小可运行检查——非法样本不能刷新状态，显示 getter 不能偷偷推进 EMA。
     public static string SelfCheck() {

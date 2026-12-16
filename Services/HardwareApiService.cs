@@ -378,6 +378,7 @@ namespace OmenSuperHub.Services {
         if (param.speed1 < 0 || param.speed1 > 100 || param.speed2 < 0 || param.speed2 > 100)
           return (400, MakeError("speed1 and speed2 must be between 0 and 100"));
 
+        TrayService.BumpFanWriteVersion();
         OmenHardware.SetFanLevel(param.speed1, param.speed2, fan3: OmenHardware.IsThreeFan());
         Logger.Info($"API: SetFanLevel({param.speed1}, {param.speed2})");
         return (200, "{\"success\":true,\"message\":\"Fan speed updated\"}");
@@ -680,6 +681,8 @@ namespace OmenSuperHub.Services {
         System.Threading.Tasks.Task.Run(async () => {
           // 照 FanPage 标准路径:暂停 1s 心跳(否则每秒正常转速写覆盖 +128 逆转字节,
           // 30s 清灰里两者打架),载荷 (0,0)+fanClean 与 UI 一致,三扇机第 3 扇参与。
+          // 版本递增使在途旧 tick 无法在清灰窗口内提交。
+          TrayService.BumpFanWriteVersion();
           TrayService.fanControlTimer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
           try {
             OmenHardware.SetFanLevel(0, 0, OmenHardware.IsThreeFan(), true);
@@ -692,6 +695,7 @@ namespace OmenSuperHub.Services {
             // 被新请求取代时不恢复 —— 新任务自己的窗口不能被子节点的 {0,0}+重启心跳中止。
             if (!token.IsCancellationRequested) {
               try { OmenHardware.SetFanLevel(0, 0); } catch { }
+              TrayService.BumpFanWriteVersion();
               TrayService.fanControlTimer?.Change(0, 1000);
               Logger.Info("API: Fan clean completed/restored");
             } else {
