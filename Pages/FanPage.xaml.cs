@@ -2,6 +2,7 @@
 // 风扇模式/灵敏度/曲线选择，自定义风扇曲线编辑，自动保护和除尘功能
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -19,36 +20,61 @@ using static OmenSuperHub.OmenHardware;
 
 namespace OmenSuperHub.Pages {
   public partial class FanPage : System.Windows.Controls.Page {
-    const int CurvePointRadius = 8;
-    const float MinTemp = 20;
-    const float MaxTemp = 105;
-    const float MaxRPM = 6400;
-    const double CurvePadL = 32, CurvePadR = 16, CurvePadT = 22, CurvePadB = 28;
+    const double CurvePadL = 48, CurvePadR = 18, CurvePadT = 20, CurvePadB = 28;
 
     bool _loading;
-    bool _showGpuCurve;
     bool _optionsBuilt;
-    int _draggingIndex = -1;
-    // ponytail: cache curve visual elements so MouseMove doesn't rebuild the
-    // entire canvas (~30 WPF objects) every frame — that causes PPT-level stutter.
-    Polyline _polylineElement;
-    List<Ellipse> _circleElements;
-    List<(float temp, int rpm)> _curvePoints;
-    List<(float temp, int rpm)> _curvePointsGPU;
-    // ponytail: keep in sync with PresetManager.BuiltInKeys + ConfigService.Preset default ("GpuPriority").
     int _initRpm;
     string _currentPresetKey = "GpuPriority";
+    readonly FanCurveEditorState _curveEditor = new FanCurveEditorState();
+
+    // 页面级模拟温度：只做草稿插值预览，不写 ConfigService/硬件。
+    float _simCpuTemp = 56f, _simGpuTemp = 48f;
+
+    bool _curveDragging;
+    int _curveHover = -1;
+    bool _curveNarrow;
+    bool _curveResponsiveInit;
+    bool _updatingCurveList;
+
+    sealed class CurveRowRefs {
+      public ListBoxItem Item;
+      public TextBlock Temp;
+      public TextBlock Rpm;
+    }
+
+    sealed class CurveVisuals {
+      public bool HasPlot;
+      public double L, R, T, B;
+      public Polyline MainLine;
+      public Polyline CompareLine;
+      public List<Ellipse> Points = new List<Ellipse>();
+      public List<Ellipse> HoverRings = new List<Ellipse>();
+      public Ellipse SelectedRing;
+      public Border CalloutBorder;
+      public TextBlock CalloutText;
+      public Line GuideV;
+      public Line GuideH;
+      public Line WorkingV;
+      public Line WorkingH;
+      public Ellipse WorkingOuter;
+      public Ellipse WorkingInner;
+    }
+
+    CurveVisuals _curveVisuals;
+    readonly List<CurveRowRefs> _curveRows = new List<CurveRowRefs>();
+    FanCurveSimulationState _curveSimulation;
 
     public FanPage() {
       try { InitializeComponent(); } catch (Exception ex) {
         DialogHelper.Info("FanPage Init: " + ex.GetType().Name + "\n" + ex.Message + "\n" + (ex.InnerException?.Message ?? ""));
       }
-      FanCurveCanvas.SizeChanged += (s, e) => { if (_curvePoints != null) DrawFanCurve(); };
+      FanCurveCanvas.SizeChanged += (s, e) => { if (IsLoaded && _curveEditor.IsReady) RenderCurveCanvas(); };
       Loaded += FanPage_Loaded;
-      // ponytail: 见 PerfPage.Unloaded 同理 — CachedPageService 缓存导致 Loaded 多次触发
-      // 而订阅永不去订阅；Unloaded 取消以让页面可 GC。
       Unloaded += FanPage_Unloaded;
-      // ponytail: 第三扇转速展示(仅三扇机型) — 低频 2s 刷新,窗口不可见即停(NetworkBoostPage 同款守卫)。
+      PreviewKeyDown += FanPage_PreviewKeyDown;
+      CurveSimCpuSlider.ValueChanged += CurveSimSlider_ValueChanged;
+      CurveSimGpuSlider.ValueChanged += CurveSimSlider_ValueChanged;
       _fan3Timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
       _fan3Timer.Tick += (s, e) => {
         if (Window.GetWindow(this)?.IsVisible != true) return;
@@ -82,11 +108,14 @@ namespace OmenSuperHub.Pages {
     void FanPage_Unloaded(object sender, RoutedEventArgs e) {
       PresetManager.OnPresetChanged -= OnPresetChanged;
       _fan3Timer?.Stop();
-      // ponytail: CachedPageService 缓存 Page 但 Canvas 子控件 (Polyline/Ellipse) 一旦被
-      // _polylineElement/_circleElements 持有就阻止 GC。卸载时同时清空 Canvas 子控件与引用。
+      _curveDragging = false;
+      _curveHover = -1;
+      if (FanCurveCanvas.IsMouseCaptured) FanCurveCanvas.ReleaseMouseCapture();
+      _curveEditor.CancelDrag();
       FanCurveCanvas.Children.Clear();
-      _polylineElement = null;
-      _circleElements = null;
+      _curveVisuals = null;
+      _curveRows.Clear();
+      if (CurvePointList != null) CurvePointList.Items.Clear();
     }
 
     void OnPresetChanged(string preset) {
@@ -106,6 +135,7 @@ namespace OmenSuperHub.Pages {
       // fan mode is part of the preset snapshot (FanControl/FanTable), so when the
       // preset changes we also re-sync FanModeCombo from ConfigService.
       _currentPresetKey = preset;
+      if (_curveEditor.HasPreset(preset)) _curveEditor.ActivatePreset(preset);
       if (!IsLoaded) return;
       // re-sync fan mode combo from the freshly-applied ConfigService values so the
       // UI reflects the preset's FanControl/FanTable (Extreme→酷冷, LightUse→静音, 自定义→it stored that).
@@ -169,10 +199,10 @@ namespace OmenSuperHub.Pages {
         fan3Item.Visibility = Visibility.Visible;
       if (!_optionsBuilt) { BuildFanRpmOptions(); _optionsBuilt = true; }
       RefreshPresetList();
-      LoadCurvePoints();
       // ponytail: 必须在 LoadConfigState 之前同步 _currentPresetKey，
       // 否则 smart 参数会用默认值 "GpuPriority" 加载，与当前实际预设脱钩。
       _currentPresetKey = ConfigService.Preset;
+      if (_curveEditor.HasPreset(_currentPresetKey)) _curveEditor.ActivatePreset(_currentPresetKey);
       _loading = true;
       LoadConfigState();
       UpdateFanModeUI();
@@ -182,31 +212,78 @@ namespace OmenSuperHub.Pages {
       if (_initRpm > 0) { SelectRpmComboItem(_initRpm); FanRpmSlider.Value = _initRpm; }
       else FanRpmSlider.Value = 2500;
       _loading = false;
+      UpdateCurveResponsiveLayout(CurveBodyGrid.ActualWidth);
+      if (FanCurveCard.Visibility == Visibility.Visible) RefreshCurveSimulation();
       } catch (Exception ex) {
         DialogHelper.Info("FanPage error: " + ex.GetType().Name + "\n" + ex.Message + "\n" + (ex.InnerException?.Message ?? ""));
       }
     }
 
-    void LoadCurvePoints() {
-      var existing = FanService.LoadCustomCurve();
-      // ponytail: 起点用 600 而非 0 —— Omen EC level byte<10(<500 RPM) 有反弹风险
-      // (GenerateDefaultDualCurve 同款 floor);旧默认 (20°,0) 在 <40°C 插值会落入风险区。
-      _curvePoints = (existing != null && existing.Count > 0) ? existing :
-        new List<(float, int)> { (20f, 600), (40f, 1600), (55f, 2200), (70f, 3400), (85f, 4800), (100f, 6400) };
-      var existingGpu = FanService.LoadCustomCurveGPU();
-      _curvePointsGPU = (existingGpu != null && existingGpu.Count > 0) ? existingGpu :
-        new List<(float, int)> { (20f, 600), (40f, 1600), (55f, 2200), (70f, 3400), (85f, 4800), (100f, 6400) };
-      DrawFanCurve();
+    FanCurveChannel ChannelFromCombo() {
+      int index = FanCurveSel == null ? 0 : FanCurveSel.SelectedIndex;
+      if (index == 1) return FanCurveChannel.Gpu;
+      if (index == 2) return FanCurveChannel.Fan3;
+      return FanCurveChannel.Cpu;
+    }
+
+    static string ChannelDisplayLabel(FanCurveChannel channel) {
+      if (channel == FanCurveChannel.Gpu) return Strings.FanCurveGPULabel;
+      if (channel == FanCurveChannel.Fan3) return Strings.FanCurveFan3Label;
+      return Strings.FanCurveCPULabel;
+    }
+
+    static FanCurveChannel CompareChannel(FanCurveChannel channel) {
+      return channel == FanCurveChannel.Cpu ? FanCurveChannel.Gpu : FanCurveChannel.Cpu;
+    }
+
+    bool Fan3CurveSupported() {
+      return FanCurveSel != null && FanCurveSel.Items.Count > 2
+          && FanCurveSel.Items[2] is ComboBoxItem item && item.Visibility == Visibility.Visible;
+    }
+
+    List<(float temp, int rpm)> SafeEditorCurve(IEnumerable<(float temp, int rpm)> saved,
+        IEnumerable<(float temp, int rpm)> fallback) {
+      var normalized = FanCurveRules.NormalizeForEditor(saved);
+      if (normalized != null && FanCurveRules.IsValidCurve(normalized)) return normalized;
+      var fb = FanCurveRules.NormalizeForEditor(fallback);
+      if (fb != null && FanCurveRules.IsValidCurve(fb)) return fb;
+      return new List<(float temp, int rpm)> { (20f, 600), (100f, 6000) };
+    }
+
+    void EnsureEditorPreset(string presetKey, List<(float temp, int rpm)> cpu,
+        List<(float temp, int rpm)> gpu, List<(float temp, int rpm)> fan3) {
+      if (string.IsNullOrEmpty(presetKey) || _curveEditor.HasPreset(presetKey)) return;
+      var defaults = FanService.GetDefaultPresetCurve(presetKey);
+      var cpuFallback = defaults.cpu.Select(p => (p.temp, p.rpm)).ToList();
+      var gpuFallback = defaults.gpu.Select(p => (p.temp, p.rpm)).ToList();
+      var fan3Fallback = FanService.BuildFan3Draft(presetKey);
+      _curveEditor.EnsurePreset(presetKey,
+        SafeEditorCurve(cpu, cpuFallback),
+        SafeEditorCurve(gpu, gpuFallback),
+        SafeEditorCurve(fan3, fan3Fallback));
+    }
+
+    void EnsureEditorForCurrentPreset() {
+      if (string.IsNullOrEmpty(_currentPresetKey) || _curveEditor.HasPreset(_currentPresetKey)) return;
+      var cpu = FanService.LoadPresetCurve(_currentPresetKey, false);
+      var gpu = FanService.LoadPresetCurve(_currentPresetKey, true);
+      var fan3 = FanService.BuildFan3Draft(_currentPresetKey);
+      EnsureEditorPreset(_currentPresetKey, cpu, gpu, fan3);
+      _curveEditor.ActivatePreset(_currentPresetKey);
     }
 
     void LoadPresetCurvePoints(string presetKey) {
-      var (cpu, gpu) = FanService.ApplyPresetCurve(presetKey);
-      _curvePoints = cpu;
-      _curvePointsGPU = gpu;
-      // ponytail: fan3 tab 激活时 _curvePoints 是 fan3 快照槽位 —— 在该 tab 上切预设/
-      // 切模式会让 CPU 数据覆盖槽位,之后 SaveCurve 双通道保存把 CPU 曲线写进 fan3 文件。
-      if (_fan3CurveActive) ReloadFan3Snapshot();
-      DrawFanCurve();
+      if (string.IsNullOrEmpty(presetKey)) return;
+      if (_curveDragging) FinishCurveDrag(true);
+      // 运行时查表仅由已保存文件/默认值加载，不重放页面草稿。
+      var loaded = FanService.ApplyPresetCurve(presetKey);
+      var fan3 = FanService.BuildFan3Draft(presetKey);
+      EnsureEditorPreset(presetKey, loaded.cpu, loaded.gpu, fan3);
+      _curveEditor.ActivatePreset(presetKey);
+      _curveEditor.ActivateChannel(ChannelFromCombo());
+      _currentPresetKey = presetKey;
+      _curveHover = -1;
+      RenderCurveEditor(true);
     }
 
     void LoadConfigState() {
@@ -351,12 +428,7 @@ namespace OmenSuperHub.Pages {
         FanService.LoadFanConfig("balanced.txt");
       } else if (mode == 3) {
         Views.OsdWindow.ShowFanModeOsd("smart");
-        // ponytail: fan3 tab 激活时 _curvePoints 是 fan3 快照,不得喂给 ApplyCustomCurve ——
-        // CPU/GPU 查表已由上方 LoadPresetCurvePoints→ApplyPresetCurve 写好,仅非 fan3 时重放。
-        if (!_fan3CurveActive) {
-          FanService.ApplyCustomCurve(_curvePoints);
-          if (_curvePointsGPU != null) FanService.ApplyCustomCurveGPU(_curvePointsGPU);
-        }
+        // 运行时曲线表已由 LoadPresetCurvePoints→ApplyPresetCurve 按已保存值加载，不重放草稿。
       } else if (mode == 4) {
         Views.OsdWindow.ShowFanModeOsd(ConfigService.FanControl);
       }
@@ -398,6 +470,10 @@ namespace OmenSuperHub.Pages {
       ConfigService.Save("FanSync");
       // 同步模式改变后立即按新输入重算，不沿用旧 EMA/迟滞参考。
       FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
+      if (IsLoaded && CurveSimCpuRpmText != null) {
+        RefreshCurveSimulation();
+        RenderCurveLegend();
+      }
     }
 
     void IrFanCurveToggle_Changed(object sender, RoutedEventArgs e) {
@@ -488,262 +564,986 @@ namespace OmenSuperHub.Pages {
       _loading = false;
     }
 
-    // ponytail: 曲线编辑器三态 —— false=CPU tab, gpuTab=true=GPU tab, fan3 tab 仅三扇机显示。
-    // fan3 选中时 _showGpuCurve 置 false 且 _fan3CurveActive=true,编辑/保存/绘制走 Fan3TempFanMap;
-    // _curvePoints 此时是 fan3 快照槽位 —— 离开 fan3 必须还原成 CPU 工作区(_preFan3Cpu),
-    // 否则 SaveCurve 双通道保存会把 fan3 数据写进 CPU 文件。
-    bool _fan3CurveActive;
-    List<(float temp, int rpm)> _preFan3Cpu;
+    // ── 曲线编辑器（状态机在 FanCurveEditorCore；本页负责 UI、绘制与显式应用边界）──
 
-    void FanCurveSel_Changed(object s, SelectionChangedEventArgs e) {
-      if (!IsLoaded) return;
-      bool wasFan3 = _fan3CurveActive;
-      _fan3CurveActive = FanCurveSel.SelectedIndex == 2;
-      _showGpuCurve = FanCurveSel.SelectedIndex == 1;
-      if (_fan3CurveActive) {
-        // 进入第三扇 tab: 暂存 CPU 工作区,重载该 preset 的 fan3 曲线(文件不存在则预置
-        // 默认四点,否则空表无法用拖拽创建第一个点);保存时写 custom_<preset>_fan3.txt。
-        _preFan3Cpu = _curvePoints;
-        ReloadFan3Snapshot();
-      } else {
-        // ponytail: 离开 fan3 无条件先还原 CPU 槽位(无论落点 CPU 还是 GPU —— GPU tab
-        // 下 SaveCurve 也会保存 CPU 通道)。文件在则重载,不在则用进入前的快照,
-        // 内置预设无预生成文件,fallback 若信任 _curvePoints 会带上 fan3 数据。
-        if (wasFan3) {
-          var cpuSaved = FanService.LoadPresetCurve(_currentPresetKey, gpu: false);
-          _curvePoints = (cpuSaved != null && cpuSaved.Count >= 2) ? cpuSaved : _preFan3Cpu;
-          _preFan3Cpu = null;
-        }
-        var saved = FanService.LoadPresetCurve(_currentPresetKey, _showGpuCurve);
-        var fallback = (_showGpuCurve ? _curvePointsGPU : _curvePoints);
-        if (_showGpuCurve) _curvePointsGPU = (saved != null && saved.Count >= 2) ? saved : fallback;
-        else _curvePoints = (saved != null && saved.Count >= 2) ? saved : fallback;
+    void UpdateChannelComboText() {
+      if (FanCurveSel == null) return;
+      for (int i = 0; i < FanCurveSel.Items.Count && i < 3; i++) {
+        var item = FanCurveSel.Items[i] as ComboBoxItem;
+        if (item == null) continue;
+        var channel = (FanCurveChannel)i;
+        string label = ChannelDisplayLabel(channel);
+        if (_curveEditor.HasPreset(_currentPresetKey) && _curveEditor.IsDirty(_currentPresetKey, channel))
+          label += " *";
+        if (!Equals(item.Content as string, label)) item.Content = label;
       }
-      if (_curvePoints != null || _curvePointsGPU != null || _fan3CurveActive) DrawFanCurve();
     }
 
-    // ponytail: fan3 快照槽位维护 —— 重载该 preset 的 fan3 查表(空表补默认四点)并把
-    // _curvePoints 指向快照。FanCurveSel_Changed(fan3 分支)与 LoadPresetCurvePoints
-    // (fan3 tab 激活时切预设/切模式)共用,保证槽位不被 CPU 数据污染。
-    void ReloadFan3Snapshot() {
-      // 只生成编辑草稿：打开第三扇页不得改写 Fan3TempFanMap / 运行曲线。
-      _curvePoints = FanService.BuildFan3Draft(_currentPresetKey);
+    static bool IsTextInputObject(object source) {
+      var d = source as DependencyObject;
+      while (d != null) {
+        if (d is TextBox || d is PasswordBox || d is ComboBox) return true;
+        if (d is Visual) d = VisualTreeHelper.GetParent(d);
+        else d = LogicalTreeHelper.GetParent(d);
+      }
+      return false;
     }
 
-    // ponytail: 「应用」按钮 —— 解决 smart 模式下新曲线"切配置才生效"的问题:
-    // GetSmartFanSpeed 的迟滞(温度变化<Hysteresis && lastApplied>0 → 锁旧转速)在
-    // 温度未变时锁死旧值。此 handler 保存曲线 + 重置智能状态(EMA/lastApplied 清零)
-    // + 立即触发一拍心跳 → 新曲线按当前温度立刻算出转速写入 EC。fan3 tab 时
-    // SaveCurve 走 fan3 通道并刷新 Fan3TempFanMap,下一拍同样立即生效。
-    void FanCurveApply_Click(object sender, RoutedEventArgs e) {
-      SaveCurve();
-      if (FanModeCombo.SelectedIndex == 3)
-        FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
-      // 立即一拍: Change(0,1000) 触发即时回调并保持 1s 周期(对正在运行的 timer 幂等)。
-      TrayService.fanControlTimer?.Change(0, 1000);
-    }
-
-    void ApplyCustomCurve() {
-      FanService.ApplyCustomCurve(_curvePoints);
-      if (_curvePointsGPU != null)
-        FanService.ApplyCustomCurveGPU(_curvePointsGPU);
-    }
-
-    void DrawFanCurve() {
-      FanCurveCanvas.Children.Clear();
-      double w = FanCurveCanvas.ActualWidth;
-      double h = FanCurveCanvas.ActualHeight;
-      if (w <= 0 || h <= 0) {
-        FanCurveCanvas.Dispatcher.BeginInvoke(new Action(() => {
-          FanCurveCanvas.UpdateLayout();
-          w = FanCurveCanvas.ActualWidth;
-          h = FanCurveCanvas.ActualHeight;
-          if (w > 0 && h > 0) DrawFanCurveInternal(w, h);
-        }), DispatcherPriority.Loaded);
+    void FanPage_PreviewKeyDown(object sender, KeyEventArgs e) {
+      if (IsTextInputObject(e.OriginalSource)) return;
+      if (_curveDragging && e.Key == Key.Escape) {
+        FinishCurveDrag(true);
+        e.Handled = true;
         return;
       }
-      DrawFanCurveInternal(w, h);
+      if (FanCurveCard == null || FanCurveCard.Visibility != Visibility.Visible) return;
+      if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) {
+        if (e.Key == Key.Z) {
+          if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) RedoCurve();
+          else UndoCurve();
+          e.Handled = true;
+        } else if (e.Key == Key.Y) {
+          RedoCurve();
+          e.Handled = true;
+        }
+        return;
+      }
+      if (!_curveDragging && (Keyboard.Modifiers & ModifierKeys.Alt) == 0 && e.Key == Key.Delete) {
+        RemoveSelectedCurvePoint();
+        e.Handled = true;
+      }
     }
 
-    void DrawFanCurveInternal(double w, double h) {
+    void CurveBodyGrid_SizeChanged(object sender, SizeChangedEventArgs e) {
+      UpdateCurveResponsiveLayout(e.NewSize.Width);
+    }
+
+    void UpdateCurveResponsiveLayout(double width) {
+      if (CurveSidePanel == null || CurveBodyGrid == null
+          || CurveBodyGrid.ColumnDefinitions.Count < 2 || CurveBodyGrid.RowDefinitions.Count < 2) return;
+      var sideColumn = CurveBodyGrid.ColumnDefinitions[1];
+      var sideRow = CurveBodyGrid.RowDefinitions[1];
+      bool narrow = width > 0 && width < 820;
+      if (_curveResponsiveInit && narrow == _curveNarrow) return;
+      _curveResponsiveInit = true;
+      _curveNarrow = narrow;
+      if (narrow) {
+        sideColumn.Width = new GridLength(0);
+        sideRow.Height = GridLength.Auto;
+        Grid.SetRow(CurveSidePanel, 1);
+        Grid.SetColumn(CurveSidePanel, 0);
+        CurveSidePanel.Margin = new Thickness(0, 10, 0, 0);
+        CurveSidePanel.Padding = new Thickness(0, 10, 0, 0);
+        CurveSidePanel.BorderThickness = new Thickness(0, 1, 0, 0);
+      } else {
+        sideColumn.Width = new GridLength(300);
+        sideRow.Height = new GridLength(0);
+        Grid.SetRow(CurveSidePanel, 0);
+        Grid.SetColumn(CurveSidePanel, 1);
+        CurveSidePanel.Margin = new Thickness(12, 0, 0, 0);
+        CurveSidePanel.Padding = new Thickness(12, 0, 0, 0);
+        CurveSidePanel.BorderThickness = new Thickness(1, 0, 0, 0);
+      }
+    }
+
+    string CurveErrorMessage(FanCurveEditError error) {
+      switch (error) {
+        case FanCurveEditError.TempRange: return Strings.FanCurveErrTempRange;
+        case FanCurveEditError.TempOrder: return Strings.FanCurveErrTempOrder;
+        case FanCurveEditError.RpmRange: return Strings.FanCurveErrRpmRange;
+        case FanCurveEditError.MinPoints: return Strings.FanCurveErrMinPoints;
+        case FanCurveEditError.MaxPoints: return Strings.FanCurveErrMaxPoints;
+        case FanCurveEditError.NoFreeTemp: return Strings.FanCurveErrNoFreeTemp;
+        default: return Strings.FanCurveErrInvalid;
+      }
+    }
+
+    void SetCurveFeedback(string text, bool error) {
+      if (CurveFeedbackText == null) return;
+      CurveFeedbackText.Text = text ?? "";
+      CurveFeedbackText.SetResourceReference(TextBlock.ForegroundProperty, error ? "AccentRedBrush" : "TextSecondaryBrush");
+    }
+
+    void RenderCurveLegend() {
+      if (CurveLegendPanel == null) return;
+      CurveLegendPanel.Children.Clear();
+      if (!_curveEditor.IsReady || _curveEditor.ActivePresetKey != _currentPresetKey) return;
+      var active = _curveEditor.ActiveChannel;
+      var line = new Line { X1 = 0, Y1 = 5, X2 = 20, Y2 = 5, Width = 20, Height = 10, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center };
+      line.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+      AddCurveLegendItem(line, ChannelDisplayLabel(active));
+      if (CurveOverlayCheck != null && CurveOverlayCheck.IsChecked == true) {
+        var other = CompareChannel(active);
+        var dashed = new Line { X1 = 0, Y1 = 5, X2 = 20, Y2 = 5, Width = 20, Height = 10, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 4, 3 }, VerticalAlignment = VerticalAlignment.Center };
+        dashed.SetResourceReference(Shape.StrokeProperty, "TextSecondaryBrush");
+        AddCurveLegendItem(dashed, ChannelDisplayLabel(other) + " " + Strings.FanCurveCompareLegend);
+      }
+      if (_curveSimulation == null || _curveSimulation.HasWorkingPoint) {
+        var dot = new Ellipse { Width = 10, Height = 10, StrokeThickness = 2, Fill = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
+        dot.SetResourceReference(Shape.StrokeProperty, "AccentBlueBrush");
+        AddCurveLegendItem(dot, Strings.FanCurveWorkingPoint);
+      }
+    }
+
+    void AddCurveLegendItem(UIElement swatch, string text) {
+      var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 14, 2), VerticalAlignment = VerticalAlignment.Center };
+      panel.Children.Add(swatch);
+      var label = new TextBlock { Text = text, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+      label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+      label.SetResourceReference(TextBlock.FontSizeProperty, "FontSizeCaption");
+      panel.Children.Add(label);
+      CurveLegendPanel.Children.Add(panel);
+    }
+
+    void RenderCurveEditor(bool rebuildList) {
+      if (FanCurveCanvas == null) return;
+      UpdateCurveResponsiveLayout(CurveBodyGrid != null ? CurveBodyGrid.ActualWidth : 0);
+      UpdateChannelComboText();
+      RenderCurveCanvas();
+      UpdateCurveSidePanel(rebuildList);
+      RefreshCurveSimulation();
+      RenderCurveLegend();
+    }
+
+    void AddCanvasChild(UIElement child) {
+      child.IsHitTestVisible = false;
+      FanCurveCanvas.Children.Add(child);
+    }
+
+    bool GetPlotRect(out double L, out double R, out double T, out double B) {
+      double w = FanCurveCanvas == null ? 0 : FanCurveCanvas.ActualWidth;
+      double h = FanCurveCanvas == null ? 0 : FanCurveCanvas.ActualHeight;
+      L = CurvePadL;
+      R = w - CurvePadR;
+      T = CurvePadT;
+      B = h - CurvePadB;
+      return w >= 180 && h >= 140 && (R - L) >= 80 && (B - T) >= 80;
+    }
+
+    static double TempToX(double temp, double L, double R) {
+      return L + (temp - FanCurveRules.MinTemp) / (double)(FanCurveRules.MaxTemp - FanCurveRules.MinTemp) * (R - L);
+    }
+
+    static double RpmToY(double rpm, double T, double B) {
+      return B - (rpm / (double)FanCurveRules.MaxRpm) * (B - T);
+    }
+
+    static double XToTemp(double x, double L, double R) {
+      return FanCurveRules.MinTemp + (x - L) / (R - L) * (FanCurveRules.MaxTemp - FanCurveRules.MinTemp);
+    }
+
+    static double YToRpm(double y, double T, double B) {
+      return (B - y) / (B - T) * FanCurveRules.MaxRpm;
+    }
+
+    static int RoundCurveTemp(double temp) {
+      return FanCurveRules.Clamp((int)Math.Round(temp), FanCurveRules.MinTemp, FanCurveRules.MaxTemp);
+    }
+
+    static int RoundCurveRpm(double rpm) {
+      int rounded = (int)Math.Round(rpm / 100.0) * 100;
+      return FanCurveRules.Clamp(rounded, FanCurveRules.MinRpm, FanCurveRules.MaxRpm);
+    }
+
+    void RenderCurveCanvas() {
+      if (FanCurveCanvas == null) return;
       FanCurveCanvas.Children.Clear();
-      _polylineElement = null;
-      _circleElements = null;
-      var gridBrush = TryFindResource("ControlStrokeColorDefaultBrush") as Brush ?? Brushes.Gray;
-      var lineBrush = TryFindResource("TextFillColorPrimaryBrush") as Brush ?? Brushes.White;
-      var accentBrush = TryFindResource("AccentOmenBrush") as Brush ?? Brushes.White;
-      var mutedBrush = TryFindResource("TextFillColorSecondaryBrush") as Brush ?? Brushes.Gray;
+      _curveVisuals = new CurveVisuals();
+      double L, R, T, B;
+      if (!GetPlotRect(out L, out R, out T, out B)) return;
+      if (!_curveEditor.IsReady || _curveEditor.ActivePresetKey != _currentPresetKey) return;
+      var draft = _curveEditor.Draft;
+      if (draft == null || draft.Count == 0) return;
+      _curveVisuals.HasPlot = true;
+      _curveVisuals.L = L;
+      _curveVisuals.R = R;
+      _curveVisuals.T = T;
+      _curveVisuals.B = B;
 
-      var points = _showGpuCurve ? _curvePointsGPU : _curvePoints;
-      float currentTemp = _showGpuCurve ? HardwareService.GPUTemp : HardwareService.CPUTemp;
-
-      double padL = CurvePadL, padR = CurvePadR, padT = CurvePadT, padB = CurvePadB;
-      double chartW = w - padL - padR;
-      double chartH = h - padT - padB;
-
-      // ponytail: 刻度尺只画到 100°；105°C 是 cool 预设的兜底保命点，不画刻度线/标签。
-      // 旧版从 t=0 起步，第一根虚线和 "0°" label 实际落在 padL 左侧画外（-0.25*chartW）。
-      const float ScaleMaxTemp = 100;
-      for (int t = (int)MinTemp; t <= (int)ScaleMaxTemp; t += 10) {
-        double x = padL + (t - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        FanCurveCanvas.Children.Add(new Line { X1 = x, Y1 = padT, X2 = x, Y2 = padT + chartH, Stroke = gridBrush, StrokeThickness = 0.5, StrokeDashArray = new DoubleCollection { 4, 4 } });
-        var label = new TextBlock { Text = t + "\u00b0", FontSize = 10, Foreground = mutedBrush };
-        Canvas.SetLeft(label, x - 10); Canvas.SetTop(label, padT + chartH + 3);
-        FanCurveCanvas.Children.Add(label);
+      for (int temp = 20; temp <= 100; temp += 10) {
+        double x = TempToX(temp, L, R);
+        var vline = new Line { X1 = x, Y1 = T, X2 = x, Y2 = B, StrokeThickness = 0.7, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.55 };
+        vline.SetResourceReference(Shape.StrokeProperty, "ControlStrokeColorDefaultBrush");
+        AddCanvasChild(vline);
+        var tlabel = new TextBlock { Text = temp.ToString(CultureInfo.InvariantCulture) + "°C", FontSize = 10 };
+        tlabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        Canvas.SetLeft(tlabel, x - 11);
+        Canvas.SetTop(tlabel, B + 5);
+        AddCanvasChild(tlabel);
       }
-      for (int rpm = 0; rpm <= (int)MaxRPM; rpm += 1600) {
-        double y = padT + chartH - (rpm / MaxRPM) * chartH;
-        FanCurveCanvas.Children.Add(new Line { X1 = padL, Y1 = y, X2 = padL + chartW, Y2 = y, Stroke = gridBrush, StrokeThickness = 0.5, StrokeDashArray = new DoubleCollection { 4, 4 } });
-        var label = new TextBlock { Text = rpm.ToString(), FontSize = 9, Foreground = mutedBrush };
-        Canvas.SetLeft(label, padL - 3); Canvas.SetTop(label, y - 12);
-        FanCurveCanvas.Children.Add(label);
+      for (int rpm = 0; rpm <= FanCurveRules.MaxRpm; rpm += 1600) {
+        double y = RpmToY(rpm, T, B);
+        var hline = new Line { X1 = L, Y1 = y, X2 = R, Y2 = y, StrokeThickness = 0.7, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.55 };
+        hline.SetResourceReference(Shape.StrokeProperty, "ControlStrokeColorDefaultBrush");
+        AddCanvasChild(hline);
+        var rlabel = new TextBlock { Text = rpm.ToString(CultureInfo.InvariantCulture), FontSize = 10 };
+        rlabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        Canvas.SetLeft(rlabel, 2);
+        Canvas.SetTop(rlabel, y - 8);
+        AddCanvasChild(rlabel);
+      }
+      var axisTitle = new TextBlock { Text = "RPM", FontSize = 10 };
+      axisTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+      Canvas.SetLeft(axisTitle, 2);
+      Canvas.SetTop(axisTitle, 2);
+      AddCanvasChild(axisTitle);
+
+      if (CurveOverlayCheck != null && CurveOverlayCheck.IsChecked == true) {
+        var other = CompareChannel(_curveEditor.ActiveChannel);
+        var otherPoints = _curveEditor.GetDraft(_currentPresetKey, other);
+        if (otherPoints != null && otherPoints.Count >= 2) {
+          var compare = new Polyline { StrokeThickness = 1.6, StrokeDashArray = new DoubleCollection { 5, 4 }, Opacity = 0.85, StrokeLineJoin = PenLineJoin.Round };
+          compare.SetResourceReference(Shape.StrokeProperty, "TextSecondaryBrush");
+          foreach (var p in otherPoints)
+            compare.Points.Add(new Point(TempToX(p.temp, L, R), RpmToY(p.rpm, T, B)));
+          AddCanvasChild(compare);
+          _curveVisuals.CompareLine = compare;
+        }
       }
 
-      if (points == null || points.Count == 0) return;
-      var sorted = points.OrderBy(p => p.temp).ToList();
-      _polylineElement = new Polyline { Stroke = lineBrush, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round };
-      foreach (var pt in sorted) {
-        double x = padL + (pt.temp - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        double y = padT + chartH - (pt.rpm / MaxRPM) * chartH;
-        _polylineElement.Points.Add(new Point(x, y));
-      }
-      FanCurveCanvas.Children.Add(_polylineElement);
+      var guideV = new Line { StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.4 };
+      guideV.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+      AddCanvasChild(guideV);
+      _curveVisuals.GuideV = guideV;
+      var guideH = new Line { StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.4 };
+      guideH.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+      AddCanvasChild(guideH);
+      _curveVisuals.GuideH = guideH;
 
-      _circleElements = new List<Ellipse>();
-      for (int i = 0; i < sorted.Count; i++) {
-        double x = padL + (sorted[i].temp - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        double y = padT + chartH - (sorted[i].rpm / MaxRPM) * chartH;
-        var circle = new Ellipse { Width = CurvePointRadius * 2, Height = CurvePointRadius * 2, Fill = accentBrush, Stroke = lineBrush, StrokeThickness = 1.5, Cursor = Cursors.Hand, Tag = i };
-        Canvas.SetLeft(circle, x - CurvePointRadius); Canvas.SetTop(circle, y - CurvePointRadius);
-        FanCurveCanvas.Children.Add(circle);
-        _circleElements.Add(circle);
+      var main = new Polyline { StrokeThickness = 2.5, StrokeLineJoin = PenLineJoin.Round };
+      main.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+      foreach (var p in draft)
+        main.Points.Add(new Point(TempToX(p.temp, L, R), RpmToY(p.rpm, T, B)));
+      AddCanvasChild(main);
+      _curveVisuals.MainLine = main;
+
+      int selected = _curveEditor.SelectedIndex;
+      for (int i = 0; i < draft.Count; i++) {
+        double px = TempToX(draft[i].temp, L, R);
+        double py = RpmToY(draft[i].rpm, T, B);
+        var hoverRing = new Ellipse { Width = 18, Height = 18, StrokeThickness = 1, Fill = Brushes.Transparent, Visibility = Visibility.Collapsed };
+        hoverRing.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+        Canvas.SetLeft(hoverRing, px - 9);
+        Canvas.SetTop(hoverRing, py - 9);
+        AddCanvasChild(hoverRing);
+        _curveVisuals.HoverRings.Add(hoverRing);
+
+        var point = new Ellipse { Width = 10, Height = 10, StrokeThickness = 2 };
+        point.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+        point.SetResourceReference(Shape.FillProperty, i == selected ? "AccentOmenBrush" : "BgPrimaryBrush");
+        Canvas.SetLeft(point, px - 5);
+        Canvas.SetTop(point, py - 5);
+        AddCanvasChild(point);
+        _curveVisuals.Points.Add(point);
       }
 
-      if (currentTemp >= MinTemp && currentTemp <= MaxTemp) {
-        double tx = padL + (currentTemp - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        FanCurveCanvas.Children.Add(new Line { X1 = tx, Y1 = padT, X2 = tx, Y2 = padT + chartH, Stroke = lineBrush, StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 2, 2 }, Opacity = 0.7 });
+      var selectedRing = new Ellipse { Width = 22, Height = 22, StrokeThickness = 1.5, Fill = Brushes.Transparent };
+      selectedRing.SetResourceReference(Shape.StrokeProperty, "AccentOmenBrush");
+      AddCanvasChild(selectedRing);
+      _curveVisuals.SelectedRing = selectedRing;
+
+      var workingV = new Line { StrokeThickness = 1.2, StrokeDashArray = new DoubleCollection { 3, 3 }, Opacity = 0.65 };
+      workingV.SetResourceReference(Shape.StrokeProperty, "AccentBlueBrush");
+      AddCanvasChild(workingV);
+      _curveVisuals.WorkingV = workingV;
+      var workingH = new Line { StrokeThickness = 1.2, StrokeDashArray = new DoubleCollection { 3, 3 }, Opacity = 0.65 };
+      workingH.SetResourceReference(Shape.StrokeProperty, "AccentBlueBrush");
+      AddCanvasChild(workingH);
+      _curveVisuals.WorkingH = workingH;
+      var workingOuter = new Ellipse { Width = 16, Height = 16, StrokeThickness = 2, Fill = Brushes.Transparent };
+      workingOuter.SetResourceReference(Shape.StrokeProperty, "AccentBlueBrush");
+      AddCanvasChild(workingOuter);
+      _curveVisuals.WorkingOuter = workingOuter;
+      var workingInner = new Ellipse { Width = 8, Height = 8 };
+      workingInner.SetResourceReference(Shape.FillProperty, "AccentBlueBrush");
+      AddCanvasChild(workingInner);
+      _curveVisuals.WorkingInner = workingInner;
+
+      var calloutText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
+      calloutText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+      var callout = new Border {
+        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(6, 3, 6, 3), Child = calloutText
+      };
+      callout.SetResourceReference(Border.BackgroundProperty, "BgElevatedBrush");
+      callout.SetResourceReference(Border.BorderBrushProperty, "AccentOmenBrush");
+      AddCanvasChild(callout);
+      _curveVisuals.CalloutBorder = callout;
+      _curveVisuals.CalloutText = calloutText;
+
+      PositionSelectedCurveElements();
+      UpdateCurveHoverVisuals();
+      ApplyWorkingPointVisuals(_curveSimulation);
+    }
+
+    void PositionSelectedCurveElements() {
+      var v = _curveVisuals;
+      if (v == null || !v.HasPlot || !_curveEditor.IsReady) return;
+      var draft = _curveEditor.Draft;
+      if (draft == null || draft.Count == 0) return;
+      int idx = _curveEditor.SelectedIndex;
+      if (idx < 0 || idx >= draft.Count) return;
+      double px = TempToX(draft[idx].temp, v.L, v.R);
+      double py = RpmToY(draft[idx].rpm, v.T, v.B);
+      if (v.SelectedRing != null) {
+        Canvas.SetLeft(v.SelectedRing, px - 11);
+        Canvas.SetTop(v.SelectedRing, py - 11);
       }
+      if (v.GuideV != null) { v.GuideV.X1 = px; v.GuideV.Y1 = py; v.GuideV.X2 = px; v.GuideV.Y2 = v.B; }
+      if (v.GuideH != null) { v.GuideH.X1 = v.L; v.GuideH.Y1 = py; v.GuideH.X2 = px; v.GuideH.Y2 = py; }
+      if (v.CalloutBorder != null && v.CalloutText != null) {
+        v.CalloutText.Text = ((int)draft[idx].temp).ToString(CultureInfo.InvariantCulture) + "°C  ·  "
+            + draft[idx].rpm.ToString(CultureInfo.InvariantCulture) + " RPM";
+        v.CalloutBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double cw = v.CalloutBorder.DesiredSize.Width;
+        double ch = v.CalloutBorder.DesiredSize.Height;
+        double canvasW = FanCurveCanvas.ActualWidth;
+        double left = px - cw / 2.0;
+        if (left < 4) left = 4;
+        if (left + cw > canvasW - 4) left = Math.Max(4, canvasW - 4 - cw);
+        double top = py - ch - 14;
+        if (top < v.T - 8) top = py + 14;
+        if (top + ch > FanCurveCanvas.ActualHeight - 4)
+          top = Math.Max(4, FanCurveCanvas.ActualHeight - 4 - ch);
+        Canvas.SetLeft(v.CalloutBorder, left);
+        Canvas.SetTop(v.CalloutBorder, top);
+      }
+    }
+
+    void UpdateCurveHoverVisuals() {
+      var v = _curveVisuals;
+      if (v == null) return;
+      for (int i = 0; i < v.HoverRings.Count; i++) {
+        bool show = !_curveDragging && _curveHover == i;
+        v.HoverRings[i].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+      }
+    }
+
+    void ApplyWorkingPointVisuals(FanCurveSimulationState sim) {
+      var v = _curveVisuals;
+      if (v == null || !v.HasPlot) return;
+      bool show = sim != null && sim.HasWorkingPoint && sim.WorkingChannel == _curveEditor.ActiveChannel;
+      if (v.WorkingV != null) v.WorkingV.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+      if (v.WorkingH != null) v.WorkingH.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+      if (v.WorkingOuter != null) v.WorkingOuter.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+      if (v.WorkingInner != null) v.WorkingInner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+      if (!show) return;
+      double px = TempToX(sim.WorkingTemp, v.L, v.R);
+      double py = RpmToY(sim.WorkingRpm, v.T, v.B);
+      if (v.WorkingV != null) { v.WorkingV.X1 = px; v.WorkingV.Y1 = py; v.WorkingV.X2 = px; v.WorkingV.Y2 = v.B; }
+      if (v.WorkingH != null) { v.WorkingH.X1 = v.L; v.WorkingH.Y1 = py; v.WorkingH.X2 = px; v.WorkingH.Y2 = py; }
+      if (v.WorkingOuter != null) {
+        Canvas.SetLeft(v.WorkingOuter, px - 8);
+        Canvas.SetTop(v.WorkingOuter, py - 8);
+      }
+      if (v.WorkingInner != null) {
+        Canvas.SetLeft(v.WorkingInner, px - 4);
+        Canvas.SetTop(v.WorkingInner, py - 4);
+      }
+    }
+
+    void UpdateCurveDragVisuals() {
+      var v = _curveVisuals;
+      if (v == null || !v.HasPlot || !_curveEditor.IsReady) return;
+      var draft = _curveEditor.Draft;
+      if (draft == null || draft.Count == 0) return;
+      int idx = _curveEditor.SelectedIndex;
+      if (idx < 0 || idx >= draft.Count) return;
+      double px = TempToX(draft[idx].temp, v.L, v.R);
+      double py = RpmToY(draft[idx].rpm, v.T, v.B);
+      if (v.MainLine != null && idx < v.MainLine.Points.Count)
+        v.MainLine.Points[idx] = new Point(px, py);
+      if (idx < v.Points.Count) {
+        Canvas.SetLeft(v.Points[idx], px - 5);
+        Canvas.SetTop(v.Points[idx], py - 5);
+      }
+      if (idx < v.HoverRings.Count) {
+        Canvas.SetLeft(v.HoverRings[idx], px - 9);
+        Canvas.SetTop(v.HoverRings[idx], py - 9);
+      }
+      PositionSelectedCurveElements();
+    }
+
+    void UpdateCurveSidePanel(bool rebuildList) {
+      bool ready = _curveEditor.IsReady && _curveEditor.ActivePresetKey == _currentPresetKey;
+      if (!ready) {
+        if (CurveStatusText != null) CurveStatusText.Text = "";
+        if (CurveUndoBtn != null) CurveUndoBtn.IsEnabled = false;
+        if (CurveRedoBtn != null) CurveRedoBtn.IsEnabled = false;
+        if (CurveDiscardBtn != null) CurveDiscardBtn.IsEnabled = false;
+        if (FanCurveApplyBtn != null) FanCurveApplyBtn.IsEnabled = false;
+        if (CurvePointList != null) CurvePointList.IsEnabled = false;
+        return;
+      }
+      var draft = _curveEditor.Draft;
+      int count = draft == null ? 0 : draft.Count;
+      int idx = _curveEditor.SelectedIndex;
+      bool dirty = _curveEditor.IsCurrentPresetDirty;
+      CurveStatusText.Text = dirty ? Strings.FanCurveDirty : Strings.FanCurveClean;
+      CurveStatusText.SetResourceReference(TextBlock.ForegroundProperty, dirty ? "AccentYellowBrush" : "TextSecondaryBrush");
+      CurveUndoBtn.IsEnabled = _curveEditor.CanUndo && !_curveDragging;
+      CurveRedoBtn.IsEnabled = _curveEditor.CanRedo && !_curveDragging;
+      CurveDiscardBtn.IsEnabled = dirty && !_curveDragging;
+      FanCurveApplyBtn.IsEnabled = !_curveDragging;
+      CurveCountText.Text = Strings.FanCurvePointCount(count.ToString(CultureInfo.InvariantCulture));
+      CurveCounterText.Text = count == 0 ? "0 / 0"
+          : (idx + 1).ToString(CultureInfo.InvariantCulture) + " / " + count.ToString(CultureInfo.InvariantCulture);
+      CurvePrevBtn.IsEnabled = idx > 0 && !_curveDragging;
+      CurveNextBtn.IsEnabled = idx < count - 1 && !_curveDragging;
+      UpdateCurveInputTexts();
+      if (count > 0) {
+        var point = draft[idx];
+        int lo = idx > 0 ? (int)draft[idx - 1].temp + 1 : FanCurveRules.MinTemp;
+        int hi = idx < count - 1 ? (int)draft[idx + 1].temp - 1 : FanCurveRules.MaxTemp;
+        CurveTempDecBtn.IsEnabled = (int)point.temp > lo && !_curveDragging;
+        CurveTempIncBtn.IsEnabled = (int)point.temp < hi && !_curveDragging;
+        CurveRpmDecBtn.IsEnabled = point.rpm > FanCurveRules.MinRpm && !_curveDragging;
+        CurveRpmIncBtn.IsEnabled = point.rpm < FanCurveRules.MaxRpm && !_curveDragging;
+      } else {
+        CurveTempDecBtn.IsEnabled = false;
+        CurveTempIncBtn.IsEnabled = false;
+        CurveRpmDecBtn.IsEnabled = false;
+        CurveRpmIncBtn.IsEnabled = false;
+      }
+      CurveDelBtn.IsEnabled = count > FanCurveRules.MinPoints && !_curveDragging;
+      CurveAddBtn.IsEnabled = count < FanCurveRules.MaxPoints && !_curveDragging;
+      CurvePointList.IsEnabled = count > 0;
+      if (rebuildList) RebuildCurveList();
+      else UpdateCurveListSelectedRow();
+    }
+
+    void RebuildCurveList() {
+      if (CurvePointList == null) return;
+      _updatingCurveList = true;
+      try {
+        CurvePointList.Items.Clear();
+        _curveRows.Clear();
+        if (_curveEditor.IsReady) {
+          var draft = _curveEditor.Draft;
+          if (draft != null) {
+            for (int i = 0; i < draft.Count; i++) {
+              var item = new ListBoxItem { Tag = i };
+              var grid = new Grid();
+              grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+              grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+              grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+              var indexCell = MakeCurveListCell((i + 1).ToString("00", CultureInfo.InvariantCulture), TextAlignment.Left, "FontSizeCaption", "TextSecondaryBrush");
+              var tempCell = MakeCurveListCell(((int)draft[i].temp).ToString(CultureInfo.InvariantCulture), TextAlignment.Right, "FontSizeBody", "TextPrimaryBrush");
+              var rpmCell = MakeCurveListCell(draft[i].rpm.ToString(CultureInfo.InvariantCulture), TextAlignment.Right, "FontSizeBody", "TextPrimaryBrush");
+              Grid.SetColumn(indexCell, 0);
+              Grid.SetColumn(tempCell, 1);
+              Grid.SetColumn(rpmCell, 2);
+              grid.Children.Add(indexCell);
+              grid.Children.Add(tempCell);
+              grid.Children.Add(rpmCell);
+              item.Content = grid;
+              CurvePointList.Items.Add(item);
+              _curveRows.Add(new CurveRowRefs { Item = item, Temp = tempCell, Rpm = rpmCell });
+            }
+          }
+        }
+        int selected = _curveEditor.IsReady ? _curveEditor.SelectedIndex : -1;
+        if (selected >= 0 && selected < CurvePointList.Items.Count) {
+          CurvePointList.SelectedIndex = selected;
+          CurvePointList.ScrollIntoView(CurvePointList.Items[selected]);
+        }
+      } finally {
+        _updatingCurveList = false;
+      }
+    }
+
+    static TextBlock MakeCurveListCell(string text, TextAlignment alignment, string fontSizeKey, string brushKey) {
+      var cell = new TextBlock { Text = text, TextAlignment = alignment, VerticalAlignment = VerticalAlignment.Center };
+      cell.SetResourceReference(TextBlock.FontSizeProperty, fontSizeKey);
+      cell.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+      return cell;
+    }
+
+    void UpdateCurveListSelectedRow() {
+      if (CurvePointList == null || !_curveEditor.IsReady) return;
+      var draft = _curveEditor.Draft;
+      if (draft == null || _curveRows.Count != draft.Count) { RebuildCurveList(); return; }
+      _updatingCurveList = true;
+      try {
+        int selected = _curveEditor.SelectedIndex;
+        if (CurvePointList.SelectedIndex != selected) CurvePointList.SelectedIndex = selected;
+        if (selected >= 0 && selected < _curveRows.Count) {
+          _curveRows[selected].Temp.Text = ((int)draft[selected].temp).ToString(CultureInfo.InvariantCulture);
+          _curveRows[selected].Rpm.Text = draft[selected].rpm.ToString(CultureInfo.InvariantCulture);
+        }
+      } finally {
+        _updatingCurveList = false;
+      }
+    }
+
+    void CurvePointList_SelectionChanged(object sender, SelectionChangedEventArgs e) {
+      if (_updatingCurveList || !IsLoaded || _curveDragging) return;
+      int index = CurvePointList.SelectedIndex;
+      if (index < 0) return;
+      SelectCurvePoint(index, true);
+    }
+
+    void SelectCurvePoint(int index, bool focusCanvas) {
+      if (!_curveEditor.IsReady) return;
+      _curveEditor.Select(index);
+      _curveHover = -1;
+      SetCurveFeedback("", false);
+      RenderCurveCanvas();
+      UpdateCurveSidePanel(false);
+      RefreshCurveSimulation();
+      if (focusCanvas) FanCurveCanvas.Focus();
+    }
+
+    void CurvePrev_Click(object sender, RoutedEventArgs e) {
+      SelectCurvePoint(_curveEditor.SelectedIndex - 1, true);
+    }
+
+    void CurveNext_Click(object sender, RoutedEventArgs e) {
+      SelectCurvePoint(_curveEditor.SelectedIndex + 1, true);
+    }
+
+    void UpdateCurveInputTexts() {
+      if (CurveTempBox == null || CurveRpmBox == null) return;
+      if (!_curveEditor.IsReady) {
+        CurveTempBox.Text = "";
+        CurveRpmBox.Text = "";
+        return;
+      }
+      var draft = _curveEditor.Draft;
+      int idx = _curveEditor.SelectedIndex;
+      if (draft == null || draft.Count == 0 || idx < 0 || idx >= draft.Count) {
+        CurveTempBox.Text = "";
+        CurveRpmBox.Text = "";
+        return;
+      }
+      string tempText = ((int)draft[idx].temp).ToString(CultureInfo.InvariantCulture);
+      string rpmText = draft[idx].rpm.ToString(CultureInfo.InvariantCulture);
+      if (!string.Equals(CurveTempBox.Text, tempText, StringComparison.Ordinal)) CurveTempBox.Text = tempText;
+      if (!string.Equals(CurveRpmBox.Text, rpmText, StringComparison.Ordinal)) CurveRpmBox.Text = rpmText;
+    }
+
+    bool CommitCurveInputs() {
+      if (!_curveEditor.IsReady || CurveTempBox == null || CurveRpmBox == null) return false;
+      int temp, rpm;
+      if (!int.TryParse(CurveTempBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out temp) ||
+          !int.TryParse(CurveRpmBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out rpm)) {
+        SetCurveFeedback(Strings.FanCurveErrInvalid, true);
+        return false;
+      }
+      var outcome = _curveEditor.SetSelectedExact(temp, rpm);
+      if (!outcome.Ok) {
+        SetCurveFeedback(CurveErrorMessage(outcome.Error), true);
+        return false;
+      }
+      if (outcome.Changed) {
+        SetCurveFeedback("", false);
+        AfterCurveNonStructuralChange();
+      } else {
+        UpdateCurveInputTexts();
+      }
+      return true;
+    }
+
+    void CurveInput_LostFocus(object sender, RoutedEventArgs e) {
+      if (!IsLoaded || _curveDragging) return;
+      CommitCurveInputs();
+    }
+
+    void CurveInput_KeyDown(object sender, KeyEventArgs e) {
+      if (e.Key == Key.Enter) {
+        e.Handled = true;
+        if (CommitCurveInputs()) FanCurveCanvas.Focus();
+      } else if (e.Key == Key.Escape) {
+        e.Handled = true;
+        UpdateCurveInputTexts();
+        SetCurveFeedback("", false);
+        FanCurveCanvas.Focus();
+      }
+    }
+
+    void CurveTempDec_Click(object sender, RoutedEventArgs e) { StepSelectedCurve(-1, 0); }
+    void CurveTempInc_Click(object sender, RoutedEventArgs e) { StepSelectedCurve(1, 0); }
+    void CurveRpmDec_Click(object sender, RoutedEventArgs e) { StepSelectedCurve(0, -100); }
+    void CurveRpmInc_Click(object sender, RoutedEventArgs e) { StepSelectedCurve(0, 100); }
+    void NudgeCurve(int tempDelta, int rpmDelta) { StepSelectedCurve(tempDelta, rpmDelta); }
+
+    void StepSelectedCurve(int tempDelta, int rpmDelta) {
+      if (!_curveEditor.IsReady || _curveDragging) return;
+      var outcome = _curveEditor.StepSelected(tempDelta, rpmDelta);
+      if (!outcome.Ok) {
+        SetCurveFeedback(CurveErrorMessage(outcome.Error), true);
+        return;
+      }
+      if (outcome.Adjusted) SetCurveFeedback(Strings.FanCurveAdjusted, false);
+      else if (outcome.Changed) SetCurveFeedback("", false);
+      if (outcome.Changed) AfterCurveNonStructuralChange();
+      else UpdateCurveInputTexts();
+    }
+
+    void AfterCurveNonStructuralChange() {
+      UpdateChannelComboText();
+      UpdateCurveDragVisuals();
+      UpdateCurveSidePanel(false);
+      RefreshCurveSimulation();
+    }
+
+    void AddCurvePointAt(int? temp, int? rpm) {
+      if (!_curveEditor.IsReady || _curveDragging) return;
+      var outcome = _curveEditor.AddPoint(temp, rpm);
+      if (!outcome.Ok) {
+        SetCurveFeedback(CurveErrorMessage(outcome.Error), true);
+        return;
+      }
+      SetCurveFeedback("", false);
+      RenderCurveEditor(true);
+      FanCurveCanvas.Focus();
+    }
+
+    void CurveAdd_Click(object sender, RoutedEventArgs e) {
+      AddCurvePointAt(null, null);
+    }
+
+    void CurveDel_Click(object sender, RoutedEventArgs e) {
+      RemoveSelectedCurvePoint();
+    }
+
+    void RemoveSelectedCurvePoint() {
+      if (!_curveEditor.IsReady || _curveDragging) return;
+      var outcome = _curveEditor.RemoveSelected();
+      if (!outcome.Ok) {
+        SetCurveFeedback(CurveErrorMessage(outcome.Error), true);
+        return;
+      }
+      SetCurveFeedback("", false);
+      RenderCurveEditor(true);
+      FanCurveCanvas.Focus();
+    }
+
+    void UndoCurve() {
+      if (!_curveEditor.IsReady || _curveDragging) return;
+      if (!_curveEditor.Undo()) return;
+      SetCurveFeedback("", false);
+      RenderCurveEditor(true);
+    }
+
+    void RedoCurve() {
+      if (!_curveEditor.IsReady || _curveDragging) return;
+      if (!_curveEditor.Redo()) return;
+      SetCurveFeedback("", false);
+      RenderCurveEditor(true);
+    }
+
+    void CurveUndo_Click(object sender, RoutedEventArgs e) {
+      UndoCurve();
+      FanCurveCanvas.Focus();
+    }
+
+    void CurveRedo_Click(object sender, RoutedEventArgs e) {
+      RedoCurve();
+      FanCurveCanvas.Focus();
+    }
+
+    void CurveDiscard_Click(object sender, RoutedEventArgs e) {
+      if (!_curveEditor.IsReady || _curveDragging) return;
+      if (!_curveEditor.DiscardPreset()) {
+        SetCurveFeedback(Strings.FanCurveDiscardNone, false);
+        return;
+      }
+      SetCurveFeedback(Strings.FanCurveDiscardDone, false);
+      RenderCurveEditor(true);
+    }
+
+    void CurveOverlay_Changed(object sender, RoutedEventArgs e) {
+      if (!IsLoaded || FanCurveCanvas == null || _curveEditor == null) return;
+      if (!_curveEditor.IsReady || _curveEditor.ActivePresetKey != _currentPresetKey) return;
+      RenderCurveCanvas();
+      RefreshCurveSimulation();
+      RenderCurveLegend();
+    }
+
+    int HitTestCurvePoint(Point pos) {
+      if (!_curveEditor.IsReady) return -1;
+      var draft = _curveEditor.Draft;
+      double L, R, T, B;
+      if (draft == null || !GetPlotRect(out L, out R, out T, out B)) return -1;
+      int best = -1;
+      double bestDist = 13;
+      for (int i = 0; i < draft.Count; i++) {
+        double px = TempToX(draft[i].temp, L, R);
+        double py = RpmToY(draft[i].rpm, T, B);
+        double dx = pos.X - px;
+        double dy = pos.Y - py;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      }
+      return best;
     }
 
     void FanCurveCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) {
+      if (!_curveEditor.IsReady || _curveDragging) return;
       var pos = e.GetPosition(FanCurveCanvas);
-      double w = FanCurveCanvas.ActualWidth, h = FanCurveCanvas.ActualHeight;
-      double padL = CurvePadL, padR = CurvePadR, padT = CurvePadT, padB = CurvePadB;
-      double chartW = w - padL - padR, chartH = h - padT - padB;
-      var points = _showGpuCurve ? _curvePointsGPU : _curvePoints;
-      if (points == null) return;
-      var sorted = points.OrderBy(p => p.temp).ToList();
-      for (int i = 0; i < sorted.Count; i++) {
-        double px = padL + (sorted[i].temp - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        double py = padT + chartH - (sorted[i].rpm / MaxRPM) * chartH;
-        if (Math.Abs(pos.X - px) < 15 && Math.Abs(pos.Y - py) < 15) {
-          _draggingIndex = i;
-          FanCurveCanvas.CaptureMouse();
+      double L, R, T, B;
+      if (!GetPlotRect(out L, out R, out T, out B)) return;
+      int hit = HitTestCurvePoint(pos);
+      if (e.ClickCount >= 2) {
+        if (hit >= 0) return;
+        if (pos.X >= L && pos.X <= R && pos.Y >= T && pos.Y <= B) {
+          AddCurvePointAt(RoundCurveTemp(XToTemp(pos.X, L, R)), RoundCurveRpm(YToRpm(pos.Y, T, B)));
           e.Handled = true;
-          return;
         }
+        return;
       }
+      if (hit < 0) {
+        UpdateCurveInputTexts();
+        SetCurveFeedback("", false);
+        FanCurveCanvas.Focus();
+        return;
+      }
+      _curveHover = -1;
+      _curveEditor.Select(hit);
+      _curveEditor.BeginDrag();
+      _curveDragging = true;
+      RenderCurveCanvas();
+      UpdateCurveSidePanel(false);
+      RefreshCurveSimulation();
+      FanCurveCanvas.Focus();
+      FanCurveCanvas.CaptureMouse();
+      FanCurveCanvas.Cursor = Cursors.SizeAll;
+      e.Handled = true;
     }
 
     void FanCurveCanvas_MouseMove(object sender, MouseEventArgs e) {
-      var points = _showGpuCurve ? _curvePointsGPU : _curvePoints;
-      if (_draggingIndex < 0 || points == null) return;
+      if (FanCurveCanvas == null) return;
       var pos = e.GetPosition(FanCurveCanvas);
-      double w = FanCurveCanvas.ActualWidth, h = FanCurveCanvas.ActualHeight;
-      double padL = CurvePadL, padR = CurvePadR, padT = CurvePadT, padB = CurvePadB;
-      double chartW = w - padL - padR, chartH = h - padT - padB;
-      var sorted = points.OrderBy(p => p.temp).ToList();
-      float newTemp = (float)((pos.X - padL) / chartW * (MaxTemp - MinTemp) + MinTemp);
-      float newRpm = (float)((padT + chartH - pos.Y) / chartH * MaxRPM);
-      float minT = _draggingIndex > 0 ? sorted[_draggingIndex - 1].temp + 1 : MinTemp;
-      float maxT = _draggingIndex < sorted.Count - 1 ? sorted[_draggingIndex + 1].temp - 1 : MaxTemp;
-      newTemp = Math.Max(minT, Math.Min(maxT, newTemp));
-      newRpm = Math.Max(500, Math.Min(MaxRPM, newRpm));
-      newTemp = (float)Math.Round(newTemp);
-      newRpm = (float)(Math.Round(newRpm / 100) * 100);
-      sorted[_draggingIndex] = ((float)newTemp, (int)newRpm);
-      if (_showGpuCurve) _curvePointsGPU = sorted; else _curvePoints = sorted;
-      // ponytail: 拖拽时只更新 UI 元素，不写硬件和 fan maps。
-      // ApplyCustomCurve + GetSmartFanSpeed 在每帧 ~60 次鼠标事件下
-      // 累积成秒级延迟（EMA 计算 + 锁 + WMI 调用）。硬件写入交给
-      // MouseUp 一次性完成。
-      if (_polylineElement != null && _circleElements != null && _draggingIndex < _circleElements.Count) {
-        double px = padL + (newTemp - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        double py = padT + chartH - (newRpm / MaxRPM) * chartH;
-        _polylineElement.Points[_draggingIndex] = new Point(px, py);
-        Canvas.SetLeft(_circleElements[_draggingIndex], px - CurvePointRadius);
-        Canvas.SetTop(_circleElements[_draggingIndex], py - CurvePointRadius);
+      if (_curveDragging) {
+        if (e.LeftButton != MouseButtonState.Pressed) {
+          FinishCurveDrag(false);
+          return;
+        }
+        double L, R, T, B;
+        if (!GetPlotRect(out L, out R, out T, out B)) return;
+        int temp = RoundCurveTemp(XToTemp(pos.X, L, R));
+        int rpm = RoundCurveRpm(YToRpm(pos.Y, T, B));
+        bool lockTemp = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        bool lockRpm = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        var outcome = _curveEditor.DragTo(temp, rpm, lockTemp, lockRpm);
+        if (outcome.Changed) {
+          SetCurveFeedback("", false);
+          AfterCurveNonStructuralChange();
+        }
+        return;
       }
+      if (!_curveEditor.IsReady) return;
+      int hit = HitTestCurvePoint(pos);
+      if (hit != _curveHover) {
+        _curveHover = hit;
+        UpdateCurveHoverVisuals();
+      }
+      FanCurveCanvas.Cursor = hit >= 0 ? Cursors.Hand : Cursors.Cross;
     }
 
     void FanCurveCanvas_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) {
-      if (_draggingIndex >= 0) {
-        _draggingIndex = -1;
-        FanCurveCanvas.ReleaseMouseCapture();
-        // ponytail: 编辑期间不自动保存/应用 —— 统一走「应用」按钮(SaveCurve),
-        // 否则 smart 迟滞锁旧转速,用户误以为新曲线无效(切配置才生效的由来)。
+      if (_curveDragging) FinishCurveDrag(false);
+    }
+
+    void FanCurveCanvas_LostMouseCapture(object sender, MouseEventArgs e) {
+      if (_curveDragging) FinishCurveDrag(true);
+    }
+
+    void FanCurveCanvas_MouseLeave(object sender, MouseEventArgs e) {
+      if (!_curveDragging && _curveHover != -1) {
+        _curveHover = -1;
+        UpdateCurveHoverVisuals();
+        FanCurveCanvas.Cursor = Cursors.Cross;
       }
     }
 
     void FanCurveCanvas_MouseRightButtonDown(object sender, MouseButtonEventArgs e) {
-      var points = _showGpuCurve ? _curvePointsGPU : _curvePoints;
-      if (points == null) return;
+      if (!_curveEditor.IsReady || _curveDragging) return;
       var pos = e.GetPosition(FanCurveCanvas);
-      double w = FanCurveCanvas.ActualWidth, h = FanCurveCanvas.ActualHeight;
-      double padL = CurvePadL, padR = CurvePadR, padT = CurvePadT, padB = CurvePadB;
-      double chartW = w - padL - padR, chartH = h - padT - padB;
-      if (chartW <= 0 || chartH <= 0) return;
-      var sorted = points.OrderBy(p => p.temp).ToList();
-      for (int i = 0; i < sorted.Count; i++) {
-        double px = padL + (sorted[i].temp - MinTemp) / (MaxTemp - MinTemp) * chartW;
-        double py = padT + chartH - (sorted[i].rpm / MaxRPM) * chartH;
-        if (Math.Abs(pos.X - px) < 15 && Math.Abs(pos.Y - py) < 15) {
-          if (sorted.Count <= 2) return;
-          sorted.RemoveAt(i);
-          if (_showGpuCurve) _curvePointsGPU = sorted; else _curvePoints = sorted;
-          DrawFanCurve(); e.Handled = true; return;   // ponytail: 删除不自动保存,走「应用」按钮
-        }
-      }
-      float newTemp = (float)((pos.X - padL) / chartW * (MaxTemp - MinTemp) + MinTemp);
-      float newRpm = (float)((padT + chartH - pos.Y) / chartH * MaxRPM);
-      newTemp = (float)Math.Round(Math.Max(MinTemp, Math.Min(MaxTemp, newTemp)));
-      newRpm = (float)(Math.Round(Math.Max(500, Math.Min(MaxRPM, newRpm)) / 100) * 100);
-      for (int i = 0; i < sorted.Count; i++) { if (Math.Abs(sorted[i].temp - newTemp) < 3) return; }
-      int insertIdx = 0;
-      while (insertIdx < sorted.Count && sorted[insertIdx].temp < newTemp) insertIdx++;
-      float minT2 = insertIdx > 0 ? sorted[insertIdx - 1].temp + 1 : MinTemp;
-      float maxT2 = insertIdx < sorted.Count ? sorted[insertIdx].temp - 1 : MaxTemp;
-      if (minT2 > maxT2) return;
-      newTemp = Math.Max(minT2, Math.Min(maxT2, newTemp));
-      sorted.Insert(insertIdx, (newTemp, (int)newRpm));
-      if (_showGpuCurve) _curvePointsGPU = sorted; else _curvePoints = sorted;
-      DrawFanCurve(); e.Handled = true;   // ponytail: 插入不自动保存,走「应用」按钮
-    }
-
-    void SaveCurve() {
-      // ponytail: 第三扇 tab 激活时 —— _curvePoints 承载的是 fan3 编辑快照,
-      // 写回 fan3 文件并刷新 Fan3TempFanMap(心跳 GetFan3Speed 消费),不碰 CPU/GPU 通道。
-      if (_fan3CurveActive) {
-        if (_curvePoints == null) return;
-        FanService.SavePresetCurve(_currentPresetKey, _curvePoints, gpu: false, fan3: true);
-        FanService.LoadFan3CurveIntoMap(_currentPresetKey);   // 重载查表
+      int hit = HitTestCurvePoint(pos);
+      if (hit >= 0) {
+        _curveEditor.Select(hit);
+        RemoveSelectedCurvePoint();
+        e.Handled = true;
         return;
       }
-      FanService.SavePresetCurve(_currentPresetKey, _curvePoints, false);
-      FanService.SavePresetCurve(_currentPresetKey, _curvePointsGPU, true);
-      if (_curvePoints != null) FanService.ApplyCustomCurve(_curvePoints);
-      if (_curvePointsGPU != null) FanService.ApplyCustomCurveGPU(_curvePointsGPU);
+      double L, R, T, B;
+      if (!GetPlotRect(out L, out R, out T, out B)) return;
+      if (pos.X >= L && pos.X <= R && pos.Y >= T && pos.Y <= B) {
+        AddCurvePointAt(RoundCurveTemp(XToTemp(pos.X, L, R)), RoundCurveRpm(YToRpm(pos.Y, T, B)));
+        e.Handled = true;
+      }
+    }
+
+    void FanCurveCanvas_PreviewKeyDown(object sender, KeyEventArgs e) {
+      if (!_curveEditor.IsReady) return;
+      if (_curveDragging) {
+        if (e.Key == Key.Escape) {
+          FinishCurveDrag(true);
+          e.Handled = true;
+        }
+        return;
+      }
+      if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0) return;
+      switch (e.Key) {
+        case Key.Left:
+          NudgeCurve(-1, 0);
+          e.Handled = true;
+          break;
+        case Key.Right:
+          NudgeCurve(1, 0);
+          e.Handled = true;
+          break;
+        case Key.Up:
+          NudgeCurve(0, 100);
+          e.Handled = true;
+          break;
+        case Key.Down:
+          NudgeCurve(0, -100);
+          e.Handled = true;
+          break;
+        case Key.Delete:
+        case Key.Back:
+          RemoveSelectedCurvePoint();
+          e.Handled = true;
+          break;
+      }
+    }
+
+    void FinishCurveDrag(bool cancel) {
+      if (!_curveDragging) return;
+      _curveDragging = false;
+      if (FanCurveCanvas.IsMouseCaptured) FanCurveCanvas.ReleaseMouseCapture();
+      if (cancel) _curveEditor.CancelDrag();
+      else _curveEditor.EndDrag();
+      _curveHover = -1;
+      FanCurveCanvas.Cursor = Cursors.Cross;
+      RenderCurveCanvas();
+      UpdateCurveSidePanel(false);
+      RefreshCurveSimulation();
+    }
+
+    void CurveSimSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) {
+      if (!IsLoaded || CurveSimCpuSlider == null || CurveSimGpuSlider == null) return;
+      _simCpuTemp = (float)Math.Round(CurveSimCpuSlider.Value);
+      _simGpuTemp = (float)Math.Round(CurveSimGpuSlider.Value);
+      RefreshCurveSimulation();
+    }
+
+    void RefreshCurveSimulation() {
+      if (CurveSimCpuTempText == null) return;
+      bool ready = _curveEditor.IsReady && _curveEditor.ActivePresetKey == _currentPresetKey;
+      bool sync = ConfigService.FanSync;
+      FanCurveSimulationState sim;
+      if (ready) {
+        sim = _curveEditor.Simulate(_currentPresetKey, _curveEditor.ActiveChannel, _simCpuTemp, _simGpuTemp, sync);
+      } else {
+        sim = new FanCurveSimulationState {
+          Sync = sync,
+          WorkingChannel = _curveEditor.ActiveChannel,
+          CpuTemp = _simCpuTemp,
+          GpuTemp = _simGpuTemp,
+          MaxTemp = Math.Max(_simCpuTemp, _simGpuTemp)
+        };
+      }
+      _curveSimulation = sim;
+      CurveSimCpuTempText.Text = ((int)Math.Round(_simCpuTemp)).ToString(CultureInfo.InvariantCulture) + "°C";
+      CurveSimGpuTempText.Text = ((int)Math.Round(_simGpuTemp)).ToString(CultureInfo.InvariantCulture) + "°C";
+      CurveSimCpuRpmText.Text = Strings.FanCurveTargetLabel + " " + sim.CpuRpm.ToString(CultureInfo.InvariantCulture) + " RPM";
+      CurveSimGpuRpmText.Text = Strings.FanCurveTargetLabel + " " + sim.GpuRpm.ToString(CultureInfo.InvariantCulture) + " RPM";
+      bool fan3 = Fan3CurveSupported();
+      CurveSimFan3Row.Visibility = fan3 ? Visibility.Visible : Visibility.Collapsed;
+      CurveSimFan3Label.Text = Strings.FanCurveFan3Short;
+      if (fan3) {
+        CurveSimFan3TempText.Text = ((int)Math.Round(sim.MaxTemp)).ToString(CultureInfo.InvariantCulture) + "°C";
+        CurveSimFan3RpmText.Text = Strings.FanCurveTargetLabel + " " + sim.Fan3Rpm.ToString(CultureInfo.InvariantCulture) + " RPM";
+      }
+      if (CurveSimSyncNote != null) {
+        CurveSimSyncNote.Visibility = sync ? Visibility.Visible : Visibility.Collapsed;
+        CurveSimSyncNote.Text = sync ? Strings.FanCurveSimSyncHint : "";
+      }
+      ApplyWorkingPointVisuals(sim);
+    }
+
+    void FanCurveSel_Changed(object s, SelectionChangedEventArgs e) {
+      if (!IsLoaded || _loading) return;
+      if (_curveDragging) FinishCurveDrag(true);
+      var channel = ChannelFromCombo();
+      if (_curveEditor.HasPreset(_currentPresetKey)) _curveEditor.ActivateChannel(channel);
+      _curveHover = -1;
+      SetCurveFeedback("", false);
+      if (!_curveEditor.IsReady) EnsureEditorForCurrentPreset();
+      if (!_curveEditor.IsReady) return;
+      _curveEditor.ActivateChannel(channel);
+      RenderCurveEditor(true);
+    }
+
+    void FanCurveApply_Click(object sender, RoutedEventArgs e) {
+      if (!_curveEditor.IsReady) return;
+      if (_curveDragging) FinishCurveDrag(false);
+      if (!CommitCurveInputs()) return;
+      string presetKey = _currentPresetKey;
+      if (!_curveEditor.HasPreset(presetKey) || _curveEditor.ActivePresetKey != presetKey) {
+        SetCurveFeedback(Strings.FanCurveApplyPresetChanged, true);
+        return;
+      }
+      var result = _curveEditor.Apply(presetKey, SaveCurveChannel);
+      if (result.PresetChanged) {
+        SetCurveFeedback(Strings.FanCurveApplyPresetChanged, true);
+      } else if (result.Success) {
+        SetCurveFeedback(result.Applied.Count == 0 ? Strings.FanCurveAppliedNone : Strings.FanCurveAppliedOk, false);
+      } else {
+        var parts = new List<string>();
+        foreach (var kv in result.Errors)
+          parts.Add(ChannelDisplayLabel(kv.Key) + ": " + kv.Value);
+        SetCurveFeedback(Strings.FanCurveApplyFailed + string.Join("; ", parts), true);
+      }
+      RenderCurveEditor(true);
+      if (!result.PresetChanged && result.Applied.Count > 0 && FanModeCombo.SelectedIndex == 3) {
+        FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
+        TrayService.fanControlTimer?.Change(0, 1000);
+      }
+    }
+
+    string SaveCurveChannel(string presetKey, FanCurveChannel channel, List<(float temp, int rpm)> points) {
+      try {
+        if (channel == FanCurveChannel.Cpu) {
+          FanService.SavePresetCurve(presetKey, points, false);
+          FanService.ApplyCustomCurve(points);
+          // ApplyCustomCurve 会重写 GPU 查表；重新按已保存 GPU 曲线恢复，避免污染未修改通道。
+          var gpuSaved = _curveEditor.GetSaved(presetKey, FanCurveChannel.Gpu);
+          if (gpuSaved != null && gpuSaved.Count >= 2)
+            FanService.ApplyCustomCurveGPU(FanCurveRules.Clone(gpuSaved));
+        } else if (channel == FanCurveChannel.Gpu) {
+          FanService.SavePresetCurve(presetKey, points, true);
+          FanService.ApplyCustomCurveGPU(points);
+        } else {
+          FanService.SavePresetCurve(presetKey, points, false, fan3: true);
+          FanService.LoadFan3CurveIntoMap(presetKey);
+        }
+        return null;
+      } catch (Exception ex) {
+        return ex.GetType().Name + ": " + ex.Message;
+      }
     }
 
     // ── Import / Export / Share ──
-    // ponytail: 当前曲线通道标签 —— 导出文件名/JSON 名/分享名共用;fan3 tab 激活时
-    // 三者都走 fan3 语义,否则导出标 CPU、导入写 CPU 文件(三扇机数据错位)。
-    string CurveChannelLabel() => _fan3CurveActive ? "Fan3" : _showGpuCurve ? "GPU" : "CPU";
+
+    string CurveChannelLabel() {
+      var channel = ChannelFromCombo();
+      if (channel == FanCurveChannel.Fan3) return "Fan3";
+      if (channel == FanCurveChannel.Gpu) return "GPU";
+      return "CPU";
+    }
 
     void FanExportBtn_Click(object sender, RoutedEventArgs e) {
-      var points = _showGpuCurve ? _curvePointsGPU : _curvePoints;
+      var points = _curveEditor.IsReady ? _curveEditor.CloneDraft() : null;
       if (points == null || points.Count < 2) {
-	        DialogHelper.Info(Strings.FanShareNoData, Strings.Hint);
+        DialogHelper.Info(Strings.FanShareNoData, Strings.Hint);
         return;
       }
       var dlg = new Microsoft.Win32.SaveFileDialog {
@@ -758,27 +1558,25 @@ namespace OmenSuperHub.Pages {
         if (!string.IsNullOrEmpty(json)) {
           try {
             File.WriteAllText(dlg.FileName, json, System.Text.Encoding.UTF8);
-		        DialogHelper.Info(Strings.FanCurveExportSuccess + "\n" + dlg.FileName, Strings.HelpWindowTitleBar);
+            DialogHelper.Info(Strings.FanCurveExportSuccess + "\n" + dlg.FileName, Strings.HelpWindowTitleBar);
           } catch (Exception ex) {
-            // ponytail: 引用代理3 报告 — 之前 File.WriteAllText 无保护，磁盘满/无权限/路径过长会崩溃
             DialogHelper.Error(Strings.FanCurveExportFailed + "\n" + ex.Message, Strings.HelpWindowTitleBar);
           }
-		        } else {
-		          DialogHelper.Error(Strings.FanCurveExportFailed, Strings.HelpWindowTitleBar);
+        } else {
+          DialogHelper.Error(Strings.FanCurveExportFailed, Strings.HelpWindowTitleBar);
         }
       }
     }
 
     void FanImportBtn_Click(object sender, RoutedEventArgs e) {
-      // First try clipboard (share code check)
       string clip = null;
       try { clip = System.Windows.Clipboard.GetText(); } catch { }
       bool hasShareCode = !string.IsNullOrEmpty(clip) && clip.StartsWith("OXFC:", StringComparison.OrdinalIgnoreCase);
 
       if (hasShareCode) {
-	        int r = DialogHelper.YesNoCancel(
-	            Strings.FanShareCodeDetected(clip.Substring(0, Math.Min(clip.Length, 40)) + "..."),
-	            Strings.FanCurveImportTitle);
+        int r = DialogHelper.YesNoCancel(
+            Strings.FanShareCodeDetected(clip.Substring(0, Math.Min(clip.Length, 40)) + "..."),
+            Strings.FanCurveImportTitle);
         if (r == 1) {
           ImportFromCode(clip);
           return;
@@ -787,7 +1585,6 @@ namespace OmenSuperHub.Pages {
         }
       }
 
-      // File import
       var dlg = new Microsoft.Win32.OpenFileDialog {
         Title = Strings.FanCurveImportTitle,
         Filter = Strings.FanCurveFileFilter,
@@ -805,24 +1602,23 @@ namespace OmenSuperHub.Pages {
     }
 
     void FanShareBtn_Click(object sender, RoutedEventArgs e) {
-      var points = _showGpuCurve ? _curvePointsGPU : _curvePoints;
+      var points = _curveEditor.IsReady ? _curveEditor.CloneDraft() : null;
       if (points == null || points.Count < 2) {
-	        DialogHelper.Info(Strings.FanShareNoDataToShare, Strings.Hint);
+        DialogHelper.Info(Strings.FanShareNoDataToShare, Strings.Hint);
         return;
       }
       string name = CurveChannelLabel();
       string code = FanService.GenerateShareCode(points, name);
       if (string.IsNullOrEmpty(code)) {
-	        DialogHelper.Error(Strings.FanShareGenerateFail, Strings.HelpWindowTitleBar);
+        DialogHelper.Error(Strings.FanShareGenerateFail, Strings.HelpWindowTitleBar);
         return;
       }
       try {
         System.Windows.Clipboard.SetText(code);
         DialogHelper.Info(Strings.FanCurveShareCopied + "\n\n" + Strings.FanCurveShareGuide, "OMEN X Hub");
       } catch {
-        // Clipboard may fail, show dialog with manual copy
         var dlg = new System.Windows.Window {
-	          Title = Strings.FanShareWindowTitle,
+          Title = Strings.FanShareWindowTitle,
           Width = 500, Height = 200,
           WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner,
           Owner = System.Windows.Window.GetWindow(this),
@@ -831,8 +1627,8 @@ namespace OmenSuperHub.Pages {
         // ponytail: 关闭前断开 Owner,避免 owned window 关闭把主窗口误最小化(通用弹窗 bug)
         OmenSuperHub.Utils.WindowHelper.DetachOwnerOnClose(dlg);
         var stack = dlg.Content as System.Windows.Controls.StackPanel;
-	        stack.Children.Add(new System.Windows.Controls.TextBlock {
-	          Text = Strings.FanShareCopyInstruction, FontSize = 13, Margin = new System.Windows.Thickness(0, 0, 0, 8)
+        stack.Children.Add(new System.Windows.Controls.TextBlock {
+          Text = Strings.FanShareCopyInstruction, FontSize = 13, Margin = new System.Windows.Thickness(0, 0, 0, 8)
         });
         var box = new System.Windows.Controls.TextBox {
           Text = code, IsReadOnly = true, FontSize = 11,
@@ -841,7 +1637,7 @@ namespace OmenSuperHub.Pages {
         };
         stack.Children.Add(box);
         var btn = new System.Windows.Controls.Button {
-	          Content = Strings.FanShareClose, Width = 60, Height = 28, Margin = new System.Windows.Thickness(0, 8, 0, 0),
+          Content = Strings.FanShareClose, Width = 60, Height = 28, Margin = new System.Windows.Thickness(0, 8, 0, 0),
           HorizontalAlignment = System.Windows.HorizontalAlignment.Right
         };
         btn.Click += (s2, e2) => dlg.Close();
@@ -853,40 +1649,37 @@ namespace OmenSuperHub.Pages {
     void ImportFromCode(string code) {
       var parsed = FanService.ParseShareCode(code);
       if (parsed == null) {
-	        DialogHelper.Error(Strings.FanShareInvalidCode, Strings.HelpWindowTitleBar);
+        DialogHelper.Error(Strings.FanShareInvalidCode, Strings.HelpWindowTitleBar);
         return;
       }
       ApplyImportedCurve(parsed.Value.points, parsed.Value.name);
     }
 
-	    void ImportFromJson(string json) {
-	      var parsed = FanService.ImportCurveFromJson(json);
-	      if (parsed == null) {
-	        DialogHelper.Error(Strings.FanCurveImportFailed, Strings.HelpWindowTitleBar);
-	        return;
-	      }
-	      ApplyImportedCurve(parsed.Value.points, parsed.Value.name);
-	    }
+    void ImportFromJson(string json) {
+      var parsed = FanService.ImportCurveFromJson(json);
+      if (parsed == null) {
+        DialogHelper.Error(Strings.FanCurveImportFailed, Strings.HelpWindowTitleBar);
+        return;
+      }
+      ApplyImportedCurve(parsed.Value.points, parsed.Value.name);
+    }
 
     void ApplyImportedCurve(List<(float temp, int rpm)> points, string name) {
-      if (_fan3CurveActive) {
-        // fan3 tab 导入走 fan3 通道(镜像 SaveCurve fan3 分支),否则静默写坏 CPU 文件。
-        _curvePoints = points;
-        FanService.SavePresetCurve(_currentPresetKey, _curvePoints, gpu: false, fan3: true);
-        FanService.LoadFan3CurveIntoMap(_currentPresetKey);
-      } else if (_showGpuCurve) {
-        _curvePointsGPU = points;
-        FanService.SavePresetCurve(_currentPresetKey, _curvePointsGPU, true);
-        FanService.ApplyCustomCurveGPU(_curvePointsGPU);
-      } else {
-        _curvePoints = points;
-        FanService.SavePresetCurve(_currentPresetKey, _curvePoints, false);
-        FanService.ApplyCustomCurve(_curvePoints);
+      if (!_curveEditor.IsReady) return;
+      if (_curveDragging) FinishCurveDrag(true);
+      // 校验通过后只替换当前通道草稿，不落盘、不更新查表，且可撤销。
+      var outcome = _curveEditor.ReplaceCurrentDraft(points);
+      if (!outcome.Ok) {
+        string message = CurveErrorMessage(outcome.Error);
+        SetCurveFeedback(message, true);
+        DialogHelper.Error(Strings.FanCurveImportFailed + "\n" + message, Strings.HelpWindowTitleBar);
+        return;
       }
-      DrawFanCurve();
+      SetCurveFeedback(Strings.FanCurveImportDraftDone, false);
+      RenderCurveEditor(true);
       DialogHelper.Info(
-          Strings.FanCurveImportSuccess + name + $" ({points.Count} 点)\n" +
-          "拖拽控制点可进一步微调", "OMEN X Hub");
+          Strings.FanCurveImportSuccess + name + " (" + points.Count.ToString(CultureInfo.InvariantCulture) + ")\n" + Strings.FanCurveImportDraftDone,
+          "OMEN X Hub");
     }
 
     void CleanCreekBtn_Click(object sender, RoutedEventArgs e) {

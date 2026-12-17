@@ -1417,5 +1417,47 @@ namespace OmenSuperHub {
   public static string BoostRulesLimitHeader => T("限速 KB/s", "限速 KB/s", "Limit KB/s");
   public static string BoostRulesBack => T("返回网络加速页", "返回網路加速頁", "Back to Network Boost");
 
+  // ── Fan curve editor ──
+  public static string FanCurveOverlay => T("曲线对照", "曲線對照", "Compare");
+  public static string FanCurveUndo => T("撤销", "復原", "Undo");
+  public static string FanCurveRedo => T("重做", "重做", "Redo");
+  public static string FanCurveDiscard => T("放弃", "放棄", "Discard");
+  public static string FanCurveDirty => T("有未应用修改", "有未套用修改", "Unsaved changes");
+  public static string FanCurveClean => T("已应用", "已套用", "Applied");
+  public static string FanCurveNodeEditor => T("节点编辑", "節點編輯", "Point Editor");
+  public static string FanCurvePrevPoint => T("上一节点", "上一節點", "Previous point");
+  public static string FanCurveNextPoint => T("下一节点", "下一節點", "Next point");
+  public static string FanCurveTempLabel => T("温度", "溫度", "Temperature");
+  public static string FanCurveRpmLabel => T("转速", "轉速", "Speed");
+  public static string FanCurveAddPoint => T("添加节点", "新增節點", "Add point");
+  public static string FanCurveDeletePoint => T("删除", "刪除", "Delete");
+  public static string FanCurveListTemp => T("温度 °C", "溫度 °C", "Temp °C");
+  public static string FanCurveListRpm => T("转速 RPM", "轉速 RPM", "Speed RPM");
+  public static string FanCurveCompareLegend => T("对照", "對照", "Compare");
+  public static string FanCurveWorkingPoint => T("模拟工作点", "模擬工作點", "Simulated point");
+  public static string FanCurveSimTitle => T("温度模拟", "溫度模擬", "Temperature simulation");
+  public static string FanCurveSimHint => T("仅草稿插值，非实测", "僅草稿插值，非實測", "Draft interpolation only, not measured");
+  public static string FanCurveSimSyncHint => T("同步已开启：前两扇按较高温度走 CPU 曲线，GPU 草稿暂不参与。", "同步已開啟：前兩扇按較高溫度走 CPU 曲線，GPU 草稿暫不參與。", "Sync on: first two fans follow the CPU curve at the higher temperature; GPU draft is paused.");
+  public static string FanCurveSimMaxTemp => T("取较高温度", "取較高溫度", "Higher temperature");
+  public static string FanCurveTargetLabel => T("目标", "目標", "Target");
+  public static string FanCurveFan3Short => T("第三扇", "第三風扇", "3rd Fan");
+  public static string FanCurvePointCount(string count) => T($"{count} 个节点", $"{count} 個節點", $"{count} points");
+  public static string FanCurveKeyboardHint => T("双击空白新增，方向键微调，Shift 锁温度，Ctrl 锁转速，Delete 删除，Esc 取消拖动", "雙擊空白新增，方向鍵微調，Shift 鎖溫度，Ctrl 鎖轉速，Delete 刪除，Esc 取消拖動", "Double-click empty area to add, arrows to nudge, Shift locks temp, Ctrl locks RPM, Delete removes, Esc cancels drag");
+  public static string FanCurveErrMinPoints => T("每条曲线至少需要两个节点", "每條曲線至少需要兩個節點", "Each curve needs at least two points");
+  public static string FanCurveErrMaxPoints => T("已达到最多 86 个节点", "已達到最多 86 個節點", "Maximum of 86 points reached");
+  public static string FanCurveErrNoFreeTemp => T("没有可用的温度位置", "沒有可用的溫度位置", "No free temperature position");
+  public static string FanCurveErrTempRange => T("温度需为 20–105°C 的整数", "溫度需為 20–105°C 的整數", "Temperature must be an integer in 20–105°C");
+  public static string FanCurveErrTempOrder => T("温度必须严格递增，且与相邻节点至少间隔 1°C", "溫度必須嚴格遞增，且與相鄰節點至少間隔 1°C", "Temperatures must increase and keep at least 1°C from neighbors");
+  public static string FanCurveErrRpmRange => T("转速需为 500–6400 RPM 的整数", "轉速需為 500–6400 RPM 的整數", "Speed must be an integer in 500–6400 RPM");
+  public static string FanCurveErrInvalid => T("输入无效，请输入整数", "輸入無效，請輸入整數", "Invalid input; enter an integer");
+  public static string FanCurveAdjusted => T("已调整到允许范围内", "已調整到允許範圍內", "Adjusted to the allowed range");
+  public static string FanCurveAppliedOk => T("已保存并应用修改", "已儲存並套用修改", "Changes saved and applied");
+  public static string FanCurveAppliedNone => T("没有需要应用的修改", "沒有需要套用的修改", "No changes to apply");
+  public static string FanCurveApplyFailed => T("应用失败，未成功的草稿已保留：", "套用失敗，未成功的草稿已保留：", "Apply failed; drafts kept: ");
+  public static string FanCurveApplyPresetChanged => T("预设已切换，已中止写入", "預設已切換，已中止寫入", "Preset changed; apply aborted");
+  public static string FanCurveDiscardDone => T("已恢复到上次应用的曲线", "已恢復到上次套用的曲線", "Restored the last applied curves");
+  public static string FanCurveDiscardNone => T("当前没有未应用的修改", "目前沒有未套用的修改", "No unsaved changes");
+  public static string FanCurveImportDraftDone => T("已替换当前通道草稿，可撤销；点击应用后保存", "已替換目前通道草稿，可復原；點擊套用後儲存", "Replaced the current channel draft (undoable); click Apply to save");
+  public static string FanCurveSyncGpuNote => T("同步已开启，GPU 草稿暂不参与调速。关闭同步后可单独预览。", "同步已開啟，GPU 草稿暫不參與調速。關閉同步後可單獨預覽。", "Sync is on; GPU draft is not used. Turn off sync to preview it separately.");
 }
 }
