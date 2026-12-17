@@ -31,7 +31,10 @@ namespace OmenSuperHub.Pages {
     // 页面级模拟温度：只做草稿插值预览，不写 ConfigService/硬件。
     float _simCpuTemp = 56f, _simGpuTemp = 48f;
 
-    bool _curveDragging;
+    bool _curveDragging, _dragMoved;
+    Point _dragStart;
+    double _dragTemp, _dragRpm;
+    TextBlock _sameCurveNote;
     int _curveHover = -1;
     bool _curveNarrow;
     bool _curveResponsiveInit;
@@ -256,18 +259,18 @@ namespace OmenSuperHub.Pages {
       var defaults = FanService.GetDefaultPresetCurve(presetKey);
       var cpuFallback = defaults.cpu.Select(p => (p.temp, p.rpm)).ToList();
       var gpuFallback = defaults.gpu.Select(p => (p.temp, p.rpm)).ToList();
-      var fan3Fallback = FanService.BuildFan3Draft(presetKey);
+      var fan3Fallback = Fan3CurvePolicy.DefaultDraft();
       _curveEditor.EnsurePreset(presetKey,
         SafeEditorCurve(cpu, cpuFallback),
         SafeEditorCurve(gpu, gpuFallback),
-        SafeEditorCurve(fan3, fan3Fallback));
+        fan3 == null || fan3.Count < 2 ? null : SafeEditorCurve(fan3, fan3Fallback));
     }
 
     void EnsureEditorForCurrentPreset() {
       if (string.IsNullOrEmpty(_currentPresetKey) || _curveEditor.HasPreset(_currentPresetKey)) return;
       var cpu = FanService.LoadPresetCurve(_currentPresetKey, false);
       var gpu = FanService.LoadPresetCurve(_currentPresetKey, true);
-      var fan3 = FanService.BuildFan3Draft(_currentPresetKey);
+      var fan3 = FanService.LoadPresetCurve(_currentPresetKey, false, fan3: true);
       EnsureEditorPreset(_currentPresetKey, cpu, gpu, fan3);
       _curveEditor.ActivatePreset(_currentPresetKey);
     }
@@ -277,7 +280,7 @@ namespace OmenSuperHub.Pages {
       if (_curveDragging) FinishCurveDrag(true);
       // 运行时查表仅由已保存文件/默认值加载，不重放页面草稿。
       var loaded = FanService.ApplyPresetCurve(presetKey);
-      var fan3 = FanService.BuildFan3Draft(presetKey);
+      var fan3 = FanService.LoadPresetCurve(presetKey, false, fan3: true);
       EnsureEditorPreset(presetKey, loaded.cpu, loaded.gpu, fan3);
       _curveEditor.ActivatePreset(presetKey);
       _curveEditor.ActivateChannel(ChannelFromCombo());
@@ -596,7 +599,7 @@ namespace OmenSuperHub.Pages {
         e.Handled = true;
         return;
       }
-      if (FanCurveCard == null || FanCurveCard.Visibility != Visibility.Visible) return;
+      if (FanCurveCard == null || !FanCurveCard.IsKeyboardFocusWithin) return;
       if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) {
         if (e.Key == Key.Z) {
           if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) RedoCurve();
@@ -608,7 +611,7 @@ namespace OmenSuperHub.Pages {
         }
         return;
       }
-      if (!_curveDragging && (Keyboard.Modifiers & ModifierKeys.Alt) == 0 && e.Key == Key.Delete) {
+      if (!_curveDragging && CurvePointList.IsKeyboardFocusWithin && Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Delete) {
         RemoveSelectedCurvePoint();
         e.Handled = true;
       }
@@ -667,6 +670,7 @@ namespace OmenSuperHub.Pages {
     void RenderCurveLegend() {
       if (CurveLegendPanel == null) return;
       CurveLegendPanel.Children.Clear();
+      _sameCurveNote = null;
       if (!_curveEditor.IsReady || _curveEditor.ActivePresetKey != _currentPresetKey) return;
       var active = _curveEditor.ActiveChannel;
       var line = new Line { X1 = 0, Y1 = 5, X2 = 20, Y2 = 5, Width = 20, Height = 10, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center };
@@ -677,12 +681,24 @@ namespace OmenSuperHub.Pages {
         var dashed = new Line { X1 = 0, Y1 = 5, X2 = 20, Y2 = 5, Width = 20, Height = 10, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 4, 3 }, VerticalAlignment = VerticalAlignment.Center };
         dashed.SetResourceReference(Shape.StrokeProperty, "TextSecondaryBrush");
         AddCurveLegendItem(dashed, ChannelDisplayLabel(other) + " " + Strings.FanCurveCompareLegend);
+        _sameCurveNote = new TextBlock { Text = Strings.CurveSame, VerticalAlignment = VerticalAlignment.Center };
+        _sameCurveNote.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        _sameCurveNote.SetResourceReference(TextBlock.FontSizeProperty, "FontSizeCaption");
+        CurveLegendPanel.Children.Add(_sameCurveNote);
+        UpdateComparison();
       }
       if (_curveSimulation == null || _curveSimulation.HasWorkingPoint) {
         var dot = new Ellipse { Width = 10, Height = 10, StrokeThickness = 2, Fill = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
         dot.SetResourceReference(Shape.StrokeProperty, "AccentBlueBrush");
         AddCurveLegendItem(dot, Strings.FanCurveWorkingPoint);
       }
+    }
+
+    void UpdateComparison() {
+      if (_sameCurveNote == null) return;
+      var other = _curveEditor.GetDraft(_currentPresetKey, CompareChannel(_curveEditor.ActiveChannel));
+      // 保留布局空间，避免拖动时换行引起画布跳动。
+      _sameCurveNote.Visibility = FanCurveRules.CurveEquals(_curveEditor.Draft, other) ? Visibility.Visible : Visibility.Hidden;
     }
 
     void AddCurveLegendItem(UIElement swatch, string text) {
@@ -762,8 +778,8 @@ namespace OmenSuperHub.Pages {
 
       for (int temp = 20; temp <= 100; temp += 10) {
         double x = TempToX(temp, L, R);
-        var vline = new Line { X1 = x, Y1 = T, X2 = x, Y2 = B, StrokeThickness = 0.7, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.55 };
-        vline.SetResourceReference(Shape.StrokeProperty, "ControlStrokeColorDefaultBrush");
+        var vline = new Line { X1 = x, Y1 = T, X2 = x, Y2 = B, StrokeThickness = 0.8, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.45 };
+        vline.SetResourceReference(Shape.StrokeProperty, "BorderDefaultBrush");
         AddCanvasChild(vline);
         var tlabel = new TextBlock { Text = temp.ToString(CultureInfo.InvariantCulture) + "°C", FontSize = 10 };
         tlabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -773,8 +789,8 @@ namespace OmenSuperHub.Pages {
       }
       for (int rpm = 0; rpm <= FanCurveRules.MaxRpm; rpm += 1600) {
         double y = RpmToY(rpm, T, B);
-        var hline = new Line { X1 = L, Y1 = y, X2 = R, Y2 = y, StrokeThickness = 0.7, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.55 };
-        hline.SetResourceReference(Shape.StrokeProperty, "ControlStrokeColorDefaultBrush");
+        var hline = new Line { X1 = L, Y1 = y, X2 = R, Y2 = y, StrokeThickness = 0.8, StrokeDashArray = new DoubleCollection { 3, 4 }, Opacity = 0.45 };
+        hline.SetResourceReference(Shape.StrokeProperty, "BorderDefaultBrush");
         AddCanvasChild(hline);
         var rlabel = new TextBlock { Text = rpm.ToString(CultureInfo.InvariantCulture), FontSize = 10 };
         rlabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -979,7 +995,12 @@ namespace OmenSuperHub.Pages {
       int count = draft == null ? 0 : draft.Count;
       int idx = _curveEditor.SelectedIndex;
       bool dirty = _curveEditor.IsCurrentPresetDirty;
-      CurveStatusText.Text = dirty ? Strings.FanCurveDirty : Strings.FanCurveClean;
+      bool following = Fan3CurveSupported() && !_curveEditor.ThirdSaved;
+      CurveFollowNote.Visibility = following && _curveEditor.ActiveChannel == FanCurveChannel.Fan3 ? Visibility.Visible : Visibility.Collapsed;
+      EnableThirdCurve.Visibility = CurveFollowNote.Visibility;
+      EnableThirdCurve.IsEnabled = !_curveDragging && !dirty;
+      UpdateComparison();
+      CurveStatusText.Text = dirty ? Strings.FanCurveDirty : CurveFollowNote.Visibility == Visibility.Visible ? Strings.CurveFollowing : Strings.FanCurveClean;
       CurveStatusText.SetResourceReference(TextBlock.ForegroundProperty, dirty ? "AccentYellowBrush" : "TextSecondaryBrush");
       CurveUndoBtn.IsEnabled = _curveEditor.CanUndo && !_curveDragging;
       CurveRedoBtn.IsEnabled = _curveEditor.CanRedo && !_curveDragging;
@@ -1304,13 +1325,17 @@ namespace OmenSuperHub.Pages {
       }
       _curveHover = -1;
       _curveEditor.Select(hit);
+      _dragStart = pos;
+      _dragMoved = false;
+      _dragTemp = _curveEditor.Draft[hit].temp;
+      _dragRpm = _curveEditor.Draft[hit].rpm;
       _curveEditor.BeginDrag();
       _curveDragging = true;
       RenderCurveCanvas();
       UpdateCurveSidePanel(false);
       RefreshCurveSimulation();
       FanCurveCanvas.Focus();
-      FanCurveCanvas.CaptureMouse();
+      if (!FanCurveCanvas.CaptureMouse()) { FinishCurveDrag(true); return; }
       FanCurveCanvas.Cursor = Cursors.SizeAll;
       e.Handled = true;
     }
@@ -1325,8 +1350,11 @@ namespace OmenSuperHub.Pages {
         }
         double L, R, T, B;
         if (!GetPlotRect(out L, out R, out T, out B)) return;
-        int temp = RoundCurveTemp(XToTemp(pos.X, L, R));
-        int rpm = RoundCurveRpm(YToRpm(pos.Y, T, B));
+        var delta = pos - _dragStart;
+        if (!_dragMoved && delta.LengthSquared < 16) return;
+        _dragMoved = true;
+        int temp = RoundCurveTemp(_dragTemp + delta.X * (FanCurveRules.MaxTemp - FanCurveRules.MinTemp) / (R - L));
+        int rpm = RoundCurveRpm(_dragRpm - delta.Y * FanCurveRules.MaxRpm / (B - T));
         bool lockTemp = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         bool lockRpm = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         var outcome = _curveEditor.DragTo(temp, rpm, lockTemp, lockRpm);
@@ -1418,7 +1446,7 @@ namespace OmenSuperHub.Pages {
       if (!_curveDragging) return;
       _curveDragging = false;
       if (FanCurveCanvas.IsMouseCaptured) FanCurveCanvas.ReleaseMouseCapture();
-      if (cancel) _curveEditor.CancelDrag();
+      if (cancel) { _curveEditor.CancelDrag(); UpdateChannelComboText(); }
       else _curveEditor.EndDrag();
       _curveHover = -1;
       FanCurveCanvas.Cursor = Cursors.Cross;
@@ -1459,8 +1487,16 @@ namespace OmenSuperHub.Pages {
       CurveSimFan3Row.Visibility = fan3 ? Visibility.Visible : Visibility.Collapsed;
       CurveSimFan3Label.Text = Strings.FanCurveFan3Short;
       if (fan3) {
-        CurveSimFan3TempText.Text = ((int)Math.Round(sim.MaxTemp)).ToString(CultureInfo.InvariantCulture) + "°C";
-        CurveSimFan3RpmText.Text = Strings.FanCurveTargetLabel + " " + sim.Fan3Rpm.ToString(CultureInfo.InvariantCulture) + " RPM";
+        if (!_curveEditor.ThirdSaved && !_curveEditor.IsDirty(FanCurveChannel.Fan3)
+            && _curveEditor.ActiveChannel != FanCurveChannel.Fan3) {
+          CurveSimFan3TempText.Text = "";
+          CurveSimFan3RpmText.Text = Strings.CurveFollowing;
+          CurveSimFan3Mode.Visibility = Visibility.Collapsed;
+        } else {
+          CurveSimFan3Mode.Visibility = Visibility.Visible;
+          CurveSimFan3TempText.Text = ((int)Math.Round(sim.MaxTemp)).ToString(CultureInfo.InvariantCulture) + "°C";
+          CurveSimFan3RpmText.Text = Strings.FanCurveTargetLabel + " " + sim.Fan3Rpm.ToString(CultureInfo.InvariantCulture) + " RPM";
+        }
       }
       if (CurveSimSyncNote != null) {
         CurveSimSyncNote.Visibility = sync ? Visibility.Visible : Visibility.Collapsed;
@@ -1482,16 +1518,28 @@ namespace OmenSuperHub.Pages {
       RenderCurveEditor(true);
     }
 
-    void FanCurveApply_Click(object sender, RoutedEventArgs e) {
+    void FanCurveApply_Click(object sender, RoutedEventArgs e) => ApplyEditor(false);
+    void EnableThirdCurve_Click(object sender, RoutedEventArgs e) => ApplyEditor(true);
+
+    bool CurrentSmartPreset(string key) => ConfigService.Preset == key &&
+        (ConfigService.FanControl == "smart" || ConfigService.FanControl == "custom");
+
+    void ApplyEditor(bool enableThird) {
       if (!_curveEditor.IsReady) return;
       if (_curveDragging) FinishCurveDrag(false);
       if (!CommitCurveInputs()) return;
       string presetKey = _currentPresetKey;
-      if (!_curveEditor.HasPreset(presetKey) || _curveEditor.ActivePresetKey != presetKey) {
+      if (!CurrentSmartPreset(presetKey) || !_curveEditor.HasPreset(presetKey) || _curveEditor.ActivePresetKey != presetKey) {
         SetCurveFeedback(Strings.FanCurveApplyPresetChanged, true);
         return;
       }
-      var result = _curveEditor.Apply(presetKey, SaveCurveChannel);
+      if (enableThird && (!Fan3CurveSupported() || _curveEditor.IsCurrentPresetDirty)) return;
+      var result = _curveEditor.Apply(presetKey, SaveCurveChannel, enableThird);
+      if (!result.PresetChanged && result.Applied.Count > 0) {
+        if (FanService.PublishEditorCurves(presetKey, _curveEditor, result))
+          TrayService.fanControlTimer?.Change(0, 1000);
+        else result.PresetChanged = true;
+      }
       if (result.PresetChanged) {
         SetCurveFeedback(Strings.FanCurveApplyPresetChanged, true);
       } else if (result.Success) {
@@ -1503,28 +1551,12 @@ namespace OmenSuperHub.Pages {
         SetCurveFeedback(Strings.FanCurveApplyFailed + string.Join("; ", parts), true);
       }
       RenderCurveEditor(true);
-      if (!result.PresetChanged && result.Applied.Count > 0 && FanModeCombo.SelectedIndex == 3) {
-        FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
-        TrayService.fanControlTimer?.Change(0, 1000);
-      }
     }
 
     string SaveCurveChannel(string presetKey, FanCurveChannel channel, List<(float temp, int rpm)> points) {
       try {
-        if (channel == FanCurveChannel.Cpu) {
-          FanService.SavePresetCurve(presetKey, points, false);
-          FanService.ApplyCustomCurve(points);
-          // ApplyCustomCurve 会重写 GPU 查表；重新按已保存 GPU 曲线恢复，避免污染未修改通道。
-          var gpuSaved = _curveEditor.GetSaved(presetKey, FanCurveChannel.Gpu);
-          if (gpuSaved != null && gpuSaved.Count >= 2)
-            FanService.ApplyCustomCurveGPU(FanCurveRules.Clone(gpuSaved));
-        } else if (channel == FanCurveChannel.Gpu) {
-          FanService.SavePresetCurve(presetKey, points, true);
-          FanService.ApplyCustomCurveGPU(points);
-        } else {
-          FanService.SavePresetCurve(presetKey, points, false, fan3: true);
-          FanService.LoadFan3CurveIntoMap(presetKey);
-        }
+        if (!CurrentSmartPreset(presetKey)) return Strings.FanCurveApplyPresetChanged;
+        FanService.SavePresetCurve(presetKey, points, channel == FanCurveChannel.Gpu, fan3: channel == FanCurveChannel.Fan3);
         return null;
       } catch (Exception ex) {
         return ex.GetType().Name + ": " + ex.Message;

@@ -312,6 +312,16 @@ namespace OmenSuperHub.Services {
       _smart.Reset();
     }
 
+    // 与 Commit 串行发布编辑结果。回调只更新内存，不做文件或硬件 I/O。
+    internal bool PublishEditorCurves(Func<bool> publish) {
+      lock (_sync) {
+        if (!publish()) return false;
+        ++_version;
+        _smart.Reset();
+        return true;
+      }
+    }
+
     public long Bump() {
       lock (_sync) return ++_version;
     }

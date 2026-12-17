@@ -1418,6 +1418,10 @@ namespace OmenSuperHub {
   public static string BoostRulesBack => T("返回网络加速页", "返回網路加速頁", "Back to Network Boost");
 
   // ── Fan curve editor ──
+  public static string CurveSame => T("两条曲线一致", "兩條曲線一致", "Identical curves");
+  public static string CurveFollowing => T("均值跟随", "均值跟隨", "Following average");
+  public static string CurveFollow => T("第三扇跟随前两扇均值，图中为独立曲线预览", "第三扇跟隨前兩扇均值，圖中為獨立曲線預覽", "Fan 3 follows the average. The chart previews an independent curve.");
+  public static string CurveEnableThird => T("启用第三扇独立曲线", "啟用第三扇獨立曲線", "Enable fan 3 curve");
   public static string FanCurveOverlay => T("曲线对照", "曲線對照", "Compare");
   public static string FanCurveUndo => T("撤销", "復原", "Undo");
   public static string FanCurveRedo => T("重做", "重做", "Redo");

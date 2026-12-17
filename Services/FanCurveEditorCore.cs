@@ -165,6 +165,19 @@ namespace OmenSuperHub.Services {
     public int WorkingRpm;
   }
 
+  internal static class EditorCurveMaps {
+    // 调用方持有曲线锁，只更新成功保存的通道。
+    public static void Update(FanCurveSnapshot maps, FanCurveChannel channel, IReadOnlyList<(float temp, int rpm)> points) {
+      if (channel == FanCurveChannel.Fan3) {
+        Fan3CurvePolicy.Replace(maps.Fan3, points);
+        return;
+      }
+      var target = channel == FanCurveChannel.Cpu ? maps.Cpu : maps.Gpu;
+      target.Clear();
+      foreach (var p in points) target[p.temp] = new List<int> { p.rpm, p.rpm };
+    }
+  }
+
   internal sealed class FanCurveApplyResult {
     public bool Success;
     public bool PresetChanged;
@@ -182,6 +195,7 @@ namespace OmenSuperHub.Services {
 
     sealed class PresetState {
       public string Key;
+      public bool ThirdSaved;
       public List<(float temp, int rpm)>[] Saved;
       public List<(float temp, int rpm)>[] Draft;
       public int[] Selected;
@@ -201,6 +215,8 @@ namespace OmenSuperHub.Services {
         IEnumerable<(float temp, int rpm)> fan3Saved) {
       if (string.IsNullOrEmpty(presetKey) || _presets.ContainsKey(presetKey)) return;
       var src = new[] { cpuSaved, gpuSaved, fan3Saved };
+      bool thirdSaved = src[2] != null && src[2].Count() >= 2;
+      if (!thirdSaved) src[2] = Fan3CurvePolicy.DefaultDraft();
       var saved = new List<(float temp, int rpm)>[ChannelCount];
       for (int ch = 0; ch < ChannelCount; ch++) {
         var normalized = FanCurveRules.NormalizeForEditor(src[ch]);
@@ -208,6 +224,7 @@ namespace OmenSuperHub.Services {
       }
       var st = new PresetState {
         Key = presetKey,
+        ThirdSaved = thirdSaved,
         Saved = saved,
         Draft = new List<(float temp, int rpm)>[ChannelCount],
         Selected = new int[ChannelCount]
@@ -238,6 +255,7 @@ namespace OmenSuperHub.Services {
       ActiveChannel = channel;
     }
 
+    public bool ThirdSaved => RequirePreset()?.ThirdSaved == true;
     public bool IsReady { get { return RequirePreset() != null; } }
 
     public IReadOnlyList<(float temp, int rpm)> Draft {
@@ -610,7 +628,7 @@ namespace OmenSuperHub.Services {
     /// saveChannel 返回 null 表示成功，否则返回该通道错误文本；未成功通道草稿与基线保持不变。
     /// </summary>
     public FanCurveApplyResult Apply(string presetKey,
-        Func<string, FanCurveChannel, List<(float temp, int rpm)>, string> saveChannel) {
+        Func<string, FanCurveChannel, List<(float temp, int rpm)>, string> saveChannel, bool enableThird = false) {
       var result = new FanCurveApplyResult();
       PresetState st;
       if (string.IsNullOrEmpty(presetKey) || !_presets.TryGetValue(presetKey, out st)) {
@@ -633,7 +651,8 @@ namespace OmenSuperHub.Services {
       if (invalid) return result;
       for (int ch = 0; ch < ChannelCount; ch++) {
         var channel = (FanCurveChannel)ch;
-        if (FanCurveRules.CurveEquals(st.Draft[ch], st.Saved[ch])) continue;
+        bool firstThird = enableThird && channel == FanCurveChannel.Fan3 && ActiveChannel == channel && !st.ThirdSaved;
+        if (!firstThird && FanCurveRules.CurveEquals(st.Draft[ch], st.Saved[ch])) continue;
         if (!string.Equals(ActivePresetKey, presetKey, StringComparison.Ordinal)) {
           result.PresetChanged = true;
           for (int j = ch; j < ChannelCount; j++) {
@@ -655,6 +674,7 @@ namespace OmenSuperHub.Services {
             result.Errors[channel] = "changed during apply";
           } else {
             st.Saved[ch] = FanCurveRules.Clone(points);
+            if (channel == FanCurveChannel.Fan3) st.ThirdSaved = true;
             result.Applied.Add(channel);
           }
         } else {

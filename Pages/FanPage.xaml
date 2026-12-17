@@ -118,6 +118,7 @@
               </Grid.RowDefinitions>
               <StackPanel Grid.Row="0" Grid.Column="0">
                 <WrapPanel x:Name="CurveLegendPanel" Margin="0,0,0,6"/>
+                <TextBlock x:Name="CurveFollowNote" Visibility="Collapsed" Text="{x:Static app:Strings.CurveFollow}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                 <Border BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="1" CornerRadius="6" Background="Transparent">
                   <Canvas x:Name="FanCurveCanvas" Height="300" Background="Transparent"
                           Focusable="True" ClipToBounds="True"
@@ -131,7 +132,7 @@
                 </Border>
                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0" HorizontalAlignment="Center">
                   <ui:Button x:Name="FanImportBtn" Content="{x:Static app:Strings.FanCurveImport}" Width="84" Height="30" FontSize="{DynamicResource FontSizeBody}" Click="FanImportBtn_Click" Appearance="Secondary" ToolTip="{x:Static app:Strings.FanImportTooltip}"/>
-                  <ui:Button x:Name="FanExportBtn" Content="{x:Static app:Strings.FanCurveExport}" Width="84" Height="30" FontSize="{DynamicResource FontSizeBody}" Margin="8,0,0,0" Click="FanExportBtn_Click" Appearance="Primary" ToolTip="{x:Static app:Strings.FanExportTooltip}"/>
+                  <ui:Button x:Name="FanExportBtn" Content="{x:Static app:Strings.FanCurveExport}" Width="84" Height="30" FontSize="{DynamicResource FontSizeBody}" Margin="8,0,0,0" Click="FanExportBtn_Click" Appearance="Secondary" ToolTip="{x:Static app:Strings.FanExportTooltip}"/>
                   <ui:Button x:Name="FanShareBtn" Content="{x:Static app:Strings.FanCurveShare}" Width="84" Height="30" FontSize="{DynamicResource FontSizeBody}" Margin="8,0,0,0" Click="FanShareBtn_Click" Appearance="Secondary" ToolTip="{x:Static app:Strings.FanShareTooltip}"/>
                 </StackPanel>
               </StackPanel>
@@ -159,7 +160,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{x:Static app:Strings.FanCurveTempLabel}" FontSize="{DynamicResource FontSizeBody}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <ui:Button x:Name="CurveTempDecBtn" Grid.Column="1" Content="−" Width="30" Height="30" Padding="0" Click="CurveTempDec_Click"/>
-                    <ui:TextBox x:Name="CurveTempBox" Grid.Column="2" Height="30" Margin="4,0,4,0" TextAlignment="Center" LostFocus="CurveInput_LostFocus" KeyDown="CurveInput_KeyDown"/>
+                    <ui:TextBox x:Name="CurveTempBox" Grid.Column="2" MinHeight="34" VerticalContentAlignment="Center" Padding="5,2" Margin="4,0,4,0" TextAlignment="Center" LostFocus="CurveInput_LostFocus" KeyDown="CurveInput_KeyDown"/>
                     <ui:Button x:Name="CurveTempIncBtn" Grid.Column="3" Content="+" Width="30" Height="30" Padding="0" Click="CurveTempInc_Click"/>
                     <TextBlock Grid.Column="4" Text="°C" FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                   </Grid>
@@ -173,7 +174,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{x:Static app:Strings.FanCurveRpmLabel}" FontSize="{DynamicResource FontSizeBody}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <ui:Button x:Name="CurveRpmDecBtn" Grid.Column="1" Content="−" Width="30" Height="30" Padding="0" Click="CurveRpmDec_Click"/>
-                    <ui:TextBox x:Name="CurveRpmBox" Grid.Column="2" Height="30" Margin="4,0,4,0" TextAlignment="Center" LostFocus="CurveInput_LostFocus" KeyDown="CurveInput_KeyDown"/>
+                    <ui:TextBox x:Name="CurveRpmBox" Grid.Column="2" MinHeight="34" VerticalContentAlignment="Center" Padding="5,2" Margin="4,0,4,0" TextAlignment="Center" LostFocus="CurveInput_LostFocus" KeyDown="CurveInput_KeyDown"/>
                     <ui:Button x:Name="CurveRpmIncBtn" Grid.Column="3" Content="+" Width="30" Height="30" Padding="0" Click="CurveRpmInc_Click"/>
                     <TextBlock Grid.Column="4" Text="RPM" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                   </Grid>
@@ -181,6 +182,7 @@
                     <ui:Button x:Name="CurveAddBtn" Content="{x:Static app:Strings.FanCurveAddPoint}" Height="30" MinWidth="90" FontSize="{DynamicResource FontSizeBody}" Click="CurveAdd_Click"/>
                     <ui:Button x:Name="CurveDelBtn" Content="{x:Static app:Strings.FanCurveDeletePoint}" Height="30" MinWidth="70" Margin="8,0,0,0" FontSize="{DynamicResource FontSizeBody}" Click="CurveDel_Click"/>
                   </StackPanel>
+                  <ui:Button x:Name="EnableThirdCurve" Visibility="Collapsed" Margin="0,8,0,0" Content="{x:Static app:Strings.CurveEnableThird}" Click="EnableThirdCurve_Click"/>
                   <TextBlock x:Name="CurveFeedbackText" Margin="0,8,0,0" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                   <Grid Margin="0,10,0,4">
                     <Grid.ColumnDefinitions>
@@ -259,7 +261,7 @@
                   <TextBlock Grid.Row="1" Grid.Column="3" x:Name="CurveSimGpuRpmText" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" TextAlignment="Right" VerticalAlignment="Center" Margin="0,6,0,0"/>
                   <StackPanel x:Name="CurveSimFan3Row" Grid.Row="2" Grid.ColumnSpan="4" Orientation="Horizontal" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="CurveSimFan3Label" Width="46" FontSize="{DynamicResource FontSizeBody}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{x:Static app:Strings.FanCurveSimMaxTemp}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="CurveSimFan3Mode" Text="{x:Static app:Strings.FanCurveSimMaxTemp}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                     <TextBlock x:Name="CurveSimFan3TempText" Width="62" FontSize="{DynamicResource FontSizeBody}" TextAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0"/>
                     <TextBlock x:Name="CurveSimFan3RpmText" Width="170" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" TextAlignment="Right" VerticalAlignment="Center"/>
                   </StackPanel>

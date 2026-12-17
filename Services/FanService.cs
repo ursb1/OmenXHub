@@ -350,6 +350,19 @@ namespace OmenSuperHub.Services {
       SaveCurveToFile(filePath, "Fan_Table_CPU_Temperature_List", "Fan_Table_CPU_Fan_Speed_List", points);
     }
 
+    internal static bool PublishEditorCurves(string key, FanCurveEditorState editor, FanCurveApplyResult result) {
+      return FanRuntime.Loop.PublishEditorCurves(() => {
+        lock (_fanLock) {
+          if (ConfigService.Preset != key || editor.ActivePresetKey != key ||
+              (ConfigService.FanControl != "smart" && ConfigService.FanControl != "custom")) return false;
+          var maps = new FanCurveSnapshot { Cpu = CPUTempFanMap, Gpu = GPUTempFanMap, Fan3 = Fan3TempFanMap };
+          foreach (var ch in result.Applied)
+            EditorCurveMaps.Update(maps, ch, editor.GetSaved(key, ch));
+          return true;
+        }
+      });
+    }
+
     public static void ApplyCustomCurve(List<(float temp, int rpm)> points) {
       var sorted = points.OrderBy(p => p.temp).ToList();
       lock (_fanLock) {

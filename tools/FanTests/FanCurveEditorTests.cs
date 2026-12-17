@@ -25,6 +25,54 @@ namespace FanTests {
     }
 
     [TestMethod]
+    public void PublishCpuLeavesOtherRuntimeMapsUnchanged() {
+      var maps = Rig.DefaultCurves();
+      maps.Fan3[40f] = new List<int> { 1234 };
+      maps.Gpu[45f] = new List<int> { 2799, 2799 };
+      var gpu = maps.Gpu[45f];
+      var points = Curve((30f, 1200), (60f, 2311));
+      EditorCurveMaps.Update(maps, FanCurveChannel.Cpu, points);
+      Assert.AreEqual(2, maps.Cpu.Count);
+      Assert.AreEqual(2311, maps.Cpu[60f][0]);
+      Assert.AreSame(gpu, maps.Gpu[45f]);
+      Assert.AreEqual(1234, maps.Fan3[40f][0]);
+    }
+
+    [TestMethod]
+    public void PublishingRejectsOldCommitAndSkippedPublishKeepsVersion() {
+      var loop = new FanControlLoop();
+      var output = new RecordingFanOutput();
+      var old = new FanPlan { Write = true, Version = loop.Version };
+      Assert.IsFalse(loop.PublishEditorCurves(() => false));
+      Assert.AreEqual(old.Version, loop.Version);
+      Assert.IsTrue(loop.PublishEditorCurves(() => true));
+      Assert.AreEqual(old.Version + 1, loop.Version);
+      Assert.AreEqual(FanCommitOutcome.Stale, loop.Commit(old, output));
+      Assert.AreEqual(0, output.Commands.Count);
+    }
+
+    [TestMethod]
+    public void UnsavedThirdDefaultsRequireExplicitActivationAndCanRetry() {
+      var editor = new FanCurveEditorState();
+      var pair = Curve((20f, 600), (90f, 4000));
+      editor.EnsurePreset("A", pair, pair, null);
+      editor.ActivateChannel(FanCurveChannel.Fan3);
+      Assert.IsFalse(editor.ThirdSaved);
+      Assert.IsFalse(editor.IsCurrentPresetDirty);
+      var writes = new List<FanCurveChannel>();
+      Func<string, FanCurveChannel, List<(float temp, int rpm)>, string> save =
+          (k, ch, points) => { writes.Add(ch); return null; };
+      editor.Apply("A", save);
+      Assert.AreEqual(0, writes.Count);
+      Assert.IsFalse(editor.Apply("A", (k, ch, p) => "failed", true).Success);
+      Assert.IsFalse(editor.ThirdSaved);
+      Assert.IsTrue(editor.Apply("A", save, true).Success);
+      Assert.IsTrue(editor.ThirdSaved);
+      editor.Apply("A", save, true);
+      CollectionAssert.AreEqual(new[] { FanCurveChannel.Fan3 }, writes);
+    }
+
+    [TestMethod]
     public void DragClampsBoundsAndRecordsSingleUndoRedo() {
       var state = NewState();
       state.Select(1);
