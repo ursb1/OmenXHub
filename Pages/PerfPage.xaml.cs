@@ -1700,7 +1700,11 @@ namespace OmenSuperHub.Pages {
         int watts = (int)v;
         ConfigService.AmdCpuPpt = watts; ConfigService.Save("AmdCpuPpt");
         SelectComboByTag(AmdPptCombo, watts); // NumberBox 直改时 combo 跟随(0 会命中 NotSet)
-        // ponytail: PPT 走 WMI（SMU 兜底已随高级调教删除；本机不可用）
+        // ponytail: PPT 走 WMI（SMU 兜底已随高级调教删除；本机不可用）；未设置(0)不写零。
+        if (watts == 0) {
+          AmdCpuPowerStatus.Text = "PPT 未设置";
+          return;
+        }
         bool pptOk = watts <= 255 && SetCpuPowerLimit((byte)watts);
         AmdCpuPowerStatus.Text = pptOk ? $"PPT={watts}W ✓" : "WMI 写入失败";
       } finally { _loading = false; }
@@ -1713,6 +1717,10 @@ namespace OmenSuperHub.Pages {
       if (_loading) return;
       double? v = AmdUndervoltNum.Value; if (v == null) return;
       int offset = (int)v;
+      if (!ConfigService.EnableEcAccess) {
+        AmdUndervoltStatus.Text = "未启用高级硬件访问 (EC/SMU)，未应用";
+        return;
+      }
       ConfigService.AmdCpuUndervolt = offset; ConfigService.Save("AmdCpuUndervolt");
       AmdUndervoltStatus.Text = $"CO={offset} …";
       System.Threading.ThreadPool.QueueUserWorkItem(_ => {
@@ -1927,6 +1935,10 @@ namespace OmenSuperHub.Pages {
         for (int i = 0; i < numBoxes.Count; i++) {
           var v = numBoxes[i].Value;
           if (v.HasValue && v.Value != 0) offsets[i] = (int)v.Value;
+        }
+        if (!ConfigService.EnableEcAccess) {
+          status.Text = "未启用高级硬件访问 (EC/SMU)，未应用";
+          return;
         }
         // 持久化(空字典存空串)
         var sb = new System.Text.StringBuilder();
@@ -2312,7 +2324,10 @@ namespace OmenSuperHub.Pages {
       // never got the new values. Reapply via PresetManager so the load button
       // actually pushes to MSR/SMU. Runs on a worker thread to keep UI snappy.
       System.Threading.ThreadPool.QueueUserWorkItem(_ => {
-        try { PresetManager.ApplyAdvanced(); } catch { }
+        try {
+          PresetManager.ApplyCpuPowerLimit();
+          PresetManager.ApplyAdvanced();
+        } catch { }
       });
       Log($"btnPerfLoad: reloaded '{ConfigService.Preset}' + advanced settings reapplied");
     }

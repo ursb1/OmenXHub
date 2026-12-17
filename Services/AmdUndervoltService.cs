@@ -251,6 +251,7 @@ namespace OmenSuperHub.Services {
     // port from UXTU set-coall 命令表 (MP1=true + RSMU=false 都发)
     // value: 负值=降压,正值=加压。安全范围 -50..+50。
     public SmuStatus SetAllCoreCO(int value) {
+      if (!AdvancedAccessPolicy.AllowsCoTuning(ConfigService.EnableEcAccess)) return SmuStatus.Failed;
       if (!IsAvailable) return SmuStatus.Failed;
       // ponytail: Math.Clamp 不在 net480;手动钳制
       if (value < -50) value = -50; if (value > 50) value = 50;
@@ -311,6 +312,7 @@ namespace OmenSuperHub.Services {
     // 桌面 >16 核(如 7950X 16C/32T)仍按 16 物理核处理,够用。
     // offset: 负值=降压,安全范围 -100..0。
     public SmuStatus SetPerCoreCO(int core, int offset) {
+      if (!AdvancedAccessPolicy.AllowsCoTuning(ConfigService.EnableEcAccess)) return SmuStatus.Failed;
       if (!IsAvailable) return SmuStatus.Failed;
       if (core < 0 || core > 15) return SmuStatus.Failed;
       if (offset < -100) offset = -100; if (offset > 0) offset = 0;
@@ -365,6 +367,7 @@ namespace OmenSuperHub.Services {
     // 批量应用分核偏移。offsets: 核心索引 -> 偏移值。返回成功核数。
     // ponytail: 逐核发送 SMU 命令,无事务性 — 部分失败时已写入的核保持设置。
     public int ApplyPerCoreCO(System.Collections.Generic.Dictionary<int, int> offsets) {
+      if (!AdvancedAccessPolicy.AllowsCoTuning(ConfigService.EnableEcAccess)) return 0;
       if (!IsAvailable || offsets == null || offsets.Count == 0) return 0;
       int ok = 0;
       foreach (var kv in offsets) {

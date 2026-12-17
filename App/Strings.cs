@@ -453,6 +453,7 @@ namespace OmenSuperHub {
     public static string OmenKeyCustomLabel => T("切换浮窗显示", "切換浮窗顯示", "Toggle Overlay");
     // Error messages
     public static string CleanCreekUnsupported => T("当前设备不支持反转除尘功能", "目前裝置不支援反轉除塵功能", "This device does not support reverse dust removal");
+    public static string CleanCreekBusy => T("最大散热或高温保护进行中，无法开始清灰", "最大散熱或高溫保護進行中，無法開始除塵", "Cannot start dust removal while max cooling or thermal protection is active");
 
     // Automation
     public static string SidebarAutomation => T("自动化", "自動化", "Automation");

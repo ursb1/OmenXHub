@@ -112,20 +112,44 @@ namespace FanTests {
       var normal = Rig.Step(loop, output, Fixed("2000 RPM"), Rig.Temps(true, 60f), curves);
       Assert.IsTrue(normal.Write);
       Assert.AreEqual(20, normal.Level1);
+      CollectionAssert.AreEqual(new[] { "maxoff", "write 20,20,-,three=False,dust=False" }, output.Commands);
 
-      // 保护期间禁止最大模式；若最大模式已生效，保护进入时强制清除。
+      // 保护期间禁止新启用最大模式。
       var protectLoop = new FanControlLoop();
       Assert.AreEqual(ProtectionAction.Enter, protectLoop.EvaluateProtection(true, true, 96f));
       Assert.IsFalse(protectLoop.TrySetMaxMode(true));
 
+      // 已成功启用的最大模式进入保护时保留：不发 MaxOff，也不覆盖为较低档。
       var maxThenHeat = new FanControlLoop();
-      Assert.IsTrue(maxThenHeat.TrySetMaxMode(true));
+      Assert.IsTrue(maxThenHeat.TrySetMaxMode(true, () => true));
+      output.Clear();
       Assert.AreEqual(ProtectionAction.Enter, maxThenHeat.EvaluateProtection(true, true, 96f));
-      Assert.IsFalse(maxThenHeat.MaxModeActive, "protection must clear max mode");
-      var protectPlan = maxThenHeat.Step(Rig.Input(maxThenHeat, Fixed("2000 RPM"),
-        Rig.Temps(true, 96f), curves, cpuFresh: true, rawCpu: 96f));
-      Assert.AreEqual("protection", protectPlan.Reason);
-      Assert.IsTrue(protectPlan.Level1 >= 51);
+      Assert.IsTrue(maxThenHeat.MaxModeActive, "protection must preserve active max mode");
+      Assert.IsFalse(FanProtectionPolicy.ShouldSendMaxOffOnProtectionEnter(maxThenHeat.MaxModeActive),
+        "protected max mode must not send MaxOff");
+      var protectedMax = Rig.Step(maxThenHeat, output, Fixed("2000 RPM"),
+        Rig.Temps(true, 96f), curves, cpuFresh: true, rawCpu: 96f);
+      TestContext.WriteLine($"E17 protected max write={protectedMax.Write}, reason={protectedMax.Reason}, cmds={string.Join("|", output.Commands)}");
+      Assert.IsFalse(protectedMax.Write);
+      Assert.AreEqual("max-mode", protectedMax.Reason);
+      Assert.AreEqual(0, output.Commands.Count, "protected max mode must not write lower target");
+
+      // 保护退出仍保持用户选择（最大模式）。
+      Assert.AreEqual(ProtectionAction.Exit, maxThenHeat.EvaluateProtection(true, true, 79f));
+      var stillMax = Rig.Step(maxThenHeat, output, Fixed("2000 RPM"),
+        Rig.Temps(true, 79f), curves, cpuFresh: true, rawCpu: 79f);
+      Assert.IsTrue(maxThenHeat.MaxModeActive);
+      Assert.IsFalse(stillMax.Write);
+      Assert.AreEqual("max-mode", stillMax.Reason);
+      Assert.AreEqual(0, output.Commands.Count);
+
+      // 明确关闭后恢复正常调度。
+      Assert.IsTrue(maxThenHeat.TrySetMaxMode(false));
+      var resumed = Rig.Step(maxThenHeat, output, Fixed("2000 RPM"),
+        Rig.Temps(true, 79f), curves, cpuFresh: true, rawCpu: 79f);
+      Assert.IsTrue(resumed.Write);
+      Assert.AreEqual(20, resumed.Level1);
+      CollectionAssert.AreEqual(new[] { "maxoff", "write 20,20,-,three=False,dust=False" }, output.Commands);
     }
   }
 }

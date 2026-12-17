@@ -473,6 +473,11 @@ namespace OmenSuperHub.Services {
       return ProtectionAction.None;
     }
 
+    /// <summary>进入保护时不撤销已成功启用的最大模式；仅未处于最大模式时才补发 MaxOff。</summary>
+    public static bool ShouldSendMaxOffOnProtectionEnter(bool maxModeActive) {
+      return !maxModeActive;
+    }
+
     /// <summary>保护期间取正常需求、降温曲线需求、当前已有输出三者的最大值，绝不反向降速。</summary>
     public static int ProtectedLevel(int normalLevel, int protectionLevel, int currentLevel) {
       int max = Math.Max(normalLevel, protectionLevel);

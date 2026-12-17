@@ -330,7 +330,7 @@ namespace OmenSuperHub.Services {
       lock (_sync) {
         var action = FanProtectionPolicy.Evaluate(enabled, _protectActive, cpuFresh, rawCpu);
         if (action == ProtectionAction.Enter) {
-          _maxMode = false; // 保护优先：禁止最大模式继续压住降温目标
+          // 保留已成功启用的最大模式：高温保护期间继续保持最大散热，不得撤销或降档。
           _prot1 = _prot2 = _prot3 = -1;
           if (_dustClean) {
             _dustAbort = true;
@@ -350,10 +350,10 @@ namespace OmenSuperHub.Services {
       }
     }
 
-    /// <summary>清灰独占入口；保护中或清灰中拒绝。返回 token，失败为 -1。</summary>
+    /// <summary>清灰独占入口；保护中、最大模式中或清灰中拒绝。返回 token，失败为 -1。</summary>
     public int TryBeginDustClean() {
       lock (_sync) {
-        if (_dustClean || _protectActive || _protectPending) return -1;
+        if (_dustClean || _protectActive || _protectPending || _maxMode) return -1;
         _dustClean = true;
         _dustAbort = false;
         ++_dustToken;
@@ -385,11 +385,24 @@ namespace OmenSuperHub.Services {
       }
     }
 
-    /// <summary>最大模式仲裁：保护/待保护/清灰期间拒绝；接受后心跳不再覆盖 0x2E 目标。</summary>
+    /// <summary>最大模式仲裁：保护/待保护/清灰期间拒绝启用；明确关闭始终允许以恢复正常调度。</summary>
     public bool TrySetMaxMode(bool enabled) {
       lock (_sync) {
-        if (_protectActive || _protectPending || _dustClean) return false;
         if (_maxMode == enabled) return true;
+        if (enabled && (_protectActive || _protectPending || _dustClean)) return false;
+        _maxMode = enabled;
+        ++_version;
+        return true;
+      }
+    }
+
+    /// <summary>带硬件写入的最大模式仲裁：写入失败不提交状态，避免留下假激活。</summary>
+    public bool TrySetMaxMode(bool enabled, Func<bool> hardwareWrite) {
+      if (hardwareWrite == null) return TrySetMaxMode(enabled);
+      lock (_sync) {
+        if (_maxMode == enabled) return true;
+        if (enabled && (_protectActive || _protectPending || _dustClean)) return false;
+        if (!hardwareWrite()) return false;
         _maxMode = enabled;
         ++_version;
         return true;

@@ -295,20 +295,20 @@ namespace OmenSuperHub {
       }
       // 串行化 0x2E 写入:正常心跳、保护、清灰不得在 EC 侧交错。
       lock (_fanWriteSync) {
-        // ponytail: 暗影精灵 6 等老机型 WMI BIOS 可能失败,失败时降级到 EC 直接读写
-        // (需 PawnIO 驱动; 参考 OmenMon 项目的 EC 寄存器表)
         var result = SendOmenBiosWmi(0x2E, data, 0);
-        bool ecAvailable = Services.EcFanService.IsAvailable;
-        bool ecOk = false;
-        if (result == null && ecAvailable) {
-          Logger.Verbose($"[OmenHardware] WMI SetFanLevel failed, EC fallback: {fanSpeed1}%, {fanSpeed2}%");
-          ecOk = Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2);
-        }
-        return Services.FanWriteAckPolicy.Resolve(result != null, ecAvailable, ecOk, fanClean || fan3);
+        return Services.FanWriteFallbackPolicy.Execute(
+          wmiSucceeded: result != null,
+          enableEcAccess: Services.ConfigService.EnableEcAccess,
+          dustClean: fanClean,
+          threeFanChannels: fan3,
+          ecAvailable: () => Services.EcFanService.IsAvailable,
+          ecWrite: () => Services.EcFanService.SetFanSpeed(fanSpeed1, fanSpeed2));
       }
     }
 
-    public static void SetMaxFanSpeedOn() { SendOmenBiosWmi(0x27, new byte[] { 0x01 }, 0); }
+    public static bool SetMaxFanSpeedOn() {
+      return SendOmenBiosWmi(0x27, new byte[] { 0x01 }, 0) != null;
+    }
     public static void SetMaxFanSpeedOff() { SendOmenBiosWmi(0x27, new byte[] { 0x00 }, 0); }
 
     // ─── Performance Mode ─────────────────────────────────────────────

@@ -76,6 +76,7 @@ namespace OmenSuperHub.Services {
     /// 通过 EC 设置风扇转速 (百分比 0-100)
     /// </summary>
     public static bool SetFanSpeed(int fan1Percent, int fan2Percent) {
+      if (!AdvancedAccessPolicy.AllowsEcWrite(ConfigService.EnableEcAccess)) return false;
       if (!IsAvailable) return false;
       lock (_lock) {
         try {

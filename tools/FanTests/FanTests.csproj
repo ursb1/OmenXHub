@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="..\..\Services\FanControlCore.cs" Link="Production\FanControlCore.cs" />
     <Compile Include="..\..\Services\FanDispatchCore.cs" Link="Production\FanDispatchCore.cs" />
+    <Compile Include="..\..\Services\HardwareFixCore.cs" Link="Production\HardwareFixCore.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -898,7 +898,7 @@ namespace OmenSuperHub.Pages {
       if (!DialogHelper.OkCancel(Strings.CleanCreekConfirmMessage, Strings.CleanCreekTitle)) return;
       int token = TrayService.TryBeginFanDustClean();
       if (token < 0) {
-        DialogHelper.Info(Strings.CleanCreekUnsupported, Strings.Hint);
+        DialogHelper.Info(Strings.CleanCreekBusy, Strings.Hint);
         return;
       }
       RunDustCleanTask(token, legacy);
@@ -908,8 +908,13 @@ namespace OmenSuperHub.Pages {
     void RunDustCleanTask(int token, bool legacy) {
       System.Threading.Tasks.Task.Run(async () => {
         try {
-          if (legacy) OmenHardware.SetLegacyCleanCreek(true);
-          else TrayService.WriteFanDustCleanLevels();
+          bool started = legacy
+            ? OmenHardware.SetLegacyCleanCreek(true)
+            : TrayService.WriteFanDustCleanLevels();
+          if (!FanDustCleanFlow.ShouldContinueCountdown(started)) {
+            Logger.Warn("CleanCreek: start write failed; aborting immediately");
+            return;
+          }
           await RunDustCleaningCountdownAsync();
         } catch (Exception ex) {
           Logger.Error($"CleanCreek: {ex.Message}");

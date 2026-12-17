@@ -415,7 +415,9 @@ namespace OmenSuperHub.Services {
       var action = FanLoop.EvaluateProtection(fanProtectOn, cpuFresh, rawCpu);
 
       if (action == ProtectionAction.Enter) {
-        OmenHardware.SetMaxFanSpeedOff(); // 保护优先，撤销可能存在的最大模式
+        // 已成功启用的最大模式保持原样（不先发 MaxOff，也不覆盖为较低档）。
+        if (FanProtectionPolicy.ShouldSendMaxOffOnProtectionEnter(FanLoop.MaxModeActive))
+          OmenHardware.SetMaxFanSpeedOff();
         FanService.LoadProtectionCurve();
         fanControlTimer?.Change(0, 1000);
         Logger.Info("Auto fan protect: raw CPU>95°C, protection target engaged");
@@ -530,12 +532,14 @@ namespace OmenSuperHub.Services {
       return FanCommitOutcome.Stale;
     }
 
-    /// <summary>最大模式纳入统一仲裁：保护/清灰期间拒绝；接受后心跳不得覆盖。</summary>
+    /// <summary>最大模式纳入统一仲裁：保护/清灰期间拒绝；接受后心跳不得覆盖；写入失败回滚状态。</summary>
     public static bool TrySetMaxFanMode(bool enabled) {
-      if (!FanLoop.TrySetMaxMode(enabled)) return false;
       if (enabled) {
-        OmenHardware.SetMaxFanSpeedOn();
-      } else {
+        return FanLoop.TrySetMaxMode(true, () => OmenHardware.SetMaxFanSpeedOn());
+      }
+      bool wasActive = FanLoop.MaxModeActive;
+      if (!FanLoop.TrySetMaxMode(false)) return false;
+      if (wasActive) {
         OmenHardware.SetMaxFanSpeedOff();
         ApplyFanSelection();
       }
@@ -820,24 +824,15 @@ namespace OmenSuperHub.Services {
       }
     }
 
-    // ponytail: apply PL1 and PL2 independently from ConfigService.
+    // 统一 CPU 功耗入口：AMD 显式有效 PPT 优先，否则当前预设通用配置；未设置不写零。
     static void RestoreCpuPower() {
-      if (ConfigService.CpuPower == "null") {
-        // nothing — keep current BIOS limit
-      } else if (ConfigService.CpuPower == "max") {
-        SetCpuPowerLimit(254, 254);
+      var failures = PresetManager.ApplyCpuPowerLimit();
+      if (failures.Count > 0)
+        Logger.Warn("[TrayService] RestoreCpuPower: " + string.Join(" | ", failures));
+      if (ConfigService.CpuPower == "max")
         UpdateCheckedState("cpuPowerGroup", "最大");
-      } else if (ConfigService.CpuPower.Contains(" W")) {
-        int pl1 = ConfigService.CpuPowerPl1;
-        int pl2 = ConfigService.CpuPowerPl2;
-        if (pl1 >= 10 && pl1 <= 254 && pl2 >= 10 && pl2 <= 254) {
-          SetCpuPowerLimit((byte)pl1, (byte)pl2);
-        } else {
-          if (int.TryParse(ConfigService.CpuPower.Replace(" W", "").Trim(), out int value)
-              && value >= 10 && value <= 254) SetCpuPowerLimit((byte)value, (byte)value);
-        }
+      else if (ConfigService.CpuPower != null && ConfigService.CpuPower.Contains(" W"))
         UpdateCheckedState("cpuPowerGroup", ConfigService.CpuPower);
-      }
     }
 
     // ponytail: re-apply TGP/PPAB using preset-backed config (TgpEnabled/PpabEnabled/Tpp/DState),
@@ -1119,19 +1114,9 @@ namespace OmenSuperHub.Services {
     // Helper methods (kept from original Program.cs)
     // ══════════════════════════════════════════════════════
     public static void RestoreCPUPower() {
-      // ponytail: apply PL1 and PL2 independently.
-      if (ConfigService.CpuPower == "max") {
-        SetCpuPowerLimit(254, 254);
-      } else if (ConfigService.CpuPower.Contains(" W")) {
-        int pl1 = ConfigService.CpuPowerPl1;
-        int pl2 = ConfigService.CpuPowerPl2;
-        if (pl1 >= 10 && pl1 <= 254 && pl2 >= 10 && pl2 <= 254) {
-          SetCpuPowerLimit((byte)pl1, (byte)pl2);
-        } else {
-          if (int.TryParse(ConfigService.CpuPower.Replace(" W", "").Trim(), out int value)
-              && value >= 10 && value <= 254) SetCpuPowerLimit((byte)value, (byte)value);
-        }
-      }
+      var failures = PresetManager.ApplyCpuPowerLimit();
+      if (failures.Count > 0)
+        Logger.Warn("[TrayService] RestoreCPUPower: " + string.Join(" | ", failures));
     }
 
     static bool CheckCustomIcon() {

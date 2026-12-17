@@ -170,8 +170,8 @@ namespace OmenSuperHub.Services {
       ConfigService.PpabEnabled = d.PpabEnabled;
       ConfigService.Tpp = d.Tpp;
 
-      // ── AMD CPU 调校（始终写入，内置预设也有意义） ──
-      if (d.AmdCpuPpt > 0) ConfigService.AmdCpuPpt = d.AmdCpuPpt;
+      // ── AMD CPU 调校：PPT=0 清除旧值继承（未设置时硬件侧不写零） ──
+      ConfigService.AmdCpuPpt = CpuPowerLimitPolicy.ConfigValueForPreset(d.AmdCpuPpt);
 
       // ── 1.2 自定义预设专属绑定参数 (仅自定义预设) ──
       // 内置预设不触碰这些参数，保持独立 (其他保持原值)。
@@ -500,35 +500,43 @@ namespace OmenSuperHub.Services {
     }
 
     // ═══════════════════════════════════════════════════════
-    // ponytail: 高级调教已全数移除（机型不可用）。仅保留 AMD PPT 经 WMI 复写，
-    // 作为预设切换 / PerfPage.Reload 后的状态恢复入口。
-    // 上限：WMI 路径仅接受 0~255W；超过此范围的 PPT 由 PerfPage 滑条上限约束。
-    // ponytail: 返回失败原因列表(空=成功)。WMI bool 返回值、SMU 状态码原本被丢弃,
-    // 现在经 AwaitableApplyPresetHardware 聚合传播。本方法内部同时记一条 Error,
-    // PerfPage 等忽略返回值的调用点也因此可见失败(与注释语义对齐,不再静默)。
+    // CPU 功耗限制 — 每轮仅生成一个请求：AMD 显式有效 PPT 优先，否则当前预设通用配置；
+    // Intel 保留 PL1/PL2（RAPL 双发由 OmenHardware.SetCpuPowerLimit 内部处理）。
+    // ═══════════════════════════════════════════════════════
+    internal static List<string> ApplyCpuPowerLimit() {
+      return ApplyCpuPowerLimitValues(OmenHardware.HasAmdCpu(), ConfigService.AmdCpuPpt,
+        ConfigService.CpuPower, ConfigService.CpuPowerPl1, ConfigService.CpuPowerPl2);
+    }
+
+    internal static List<string> ApplyCpuPowerLimitValues(bool isAmd, int amdPpt, string cpuPower, int pl1, int pl2) {
+      var failures = new List<string>();
+      try {
+        var req = CpuPowerLimitPolicy.Resolve(isAmd, amdPpt, cpuPower, pl1, pl2);
+        bool ok = CpuPowerLimitPolicy.Apply(req, (a, b) => OmenHardware.SetCpuPowerLimit((byte)a, (byte)b));
+        if (!ok) failures.Add(req.Kind == CpuPowerRequestKind.Single
+          ? $"AMD PPT WMI 写入被拒 (ppt={req.Pl1})"
+          : $"CpuPowerLimit WMI 写入被拒 (pl1={req.Pl1}, pl2={req.Pl2})");
+      } catch (Exception ex) { failures.Add("CpuPowerLimit: " + ex.Message); }
+      if (failures.Count > 0) Logger.Error($"[ApplyCpuPowerLimit] {string.Join(" | ", failures)}");
+      return failures;
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // 高级调教：仅 AMD Curve Optimizer（全核/分核）。
+    // EnableEcAccess 关闭时底层禁止 CO 调参（含预设重放），保留历史配置但不写硬件。
+    // 返回失败原因列表(空=成功)，经 AwaitableApplyPresetHardware 聚合传播。
+    // ═══════════════════════════════════════════════════════
     internal static System.Collections.Generic.List<string> ApplyAdvanced() {
       var failures = new System.Collections.Generic.List<string>();
       try {
-        if (OmenHardware.HasAmdCpu() && ConfigService.AmdCpuPpt > 0 && ConfigService.AmdCpuPpt <= 255
-            && !OmenHardware.SetCpuPowerLimit((byte)ConfigService.AmdCpuPpt))
-          failures.Add($"AMD PPT WMI 写入被拒 (ppt={ConfigService.AmdCpuPpt})");
-      } catch (Exception ex) { failures.Add("AMD PPT: " + ex.Message); }
-      // ponytail: AMD Curve Optimizer 全核+分核降压 — SMU 写易失,每次预设切换重应用。
-      // 仅需 PawnIO 驱动就绪,不依赖 EnableEcAccess 开关。
-      try {
-        var svc = Services.AmdUndervoltService.Instance;
-        if (svc.IsAvailable) {
-          if (ConfigService.AmdCpuUndervolt != 0) {
-            var co = svc.SetAllCoreCO(ConfigService.AmdCpuUndervolt);
-            if (co != Services.SmuStatus.Ok)
-              failures.Add($"SetAllCoreCO({ConfigService.AmdCpuUndervolt}) 返回 {co}");
-          }
-          var perCore = Services.AmdUndervoltService.ParsePerCoreOffsets(ConfigService.AmdCpuPerCoreOffsets);
-          if (perCore.Count > 0) {
-            int okCount = svc.ApplyPerCoreCO(perCore);
-            int expected = System.Linq.Enumerable.Count(perCore, kv => kv.Value != 0);
-            if (okCount < expected)
-              failures.Add($"分核 CO 仅 {okCount}/{expected} 核成功");
+        var perCore = Services.AmdUndervoltService.ParsePerCoreOffsets(ConfigService.AmdCpuPerCoreOffsets);
+        if (!AdvancedAccessPolicy.AllowsCoTuning(ConfigService.EnableEcAccess)) {
+          failures.AddRange(AmdCoApplyPolicy.Apply(false, ConfigService.AmdCpuUndervolt, perCore, null, null));
+        } else {
+          var svc = Services.AmdUndervoltService.Instance;
+          if (svc.IsAvailable) {
+            failures.AddRange(AmdCoApplyPolicy.Apply(true, ConfigService.AmdCpuUndervolt, perCore,
+              v => (int)svc.SetAllCoreCO(v), offsets => svc.ApplyPerCoreCO(offsets)));
           }
         }
       } catch (Exception ex) { failures.Add("AMD CO: " + ex.Message); }
@@ -558,6 +566,10 @@ namespace OmenSuperHub.Services {
       bool tgp = ConfigService.TgpEnabled;
       bool ppab = ConfigService.PpabEnabled;
       string cpuPwr = ConfigService.CpuPower;
+      int pl1 = ConfigService.CpuPowerPl1;
+      int pl2 = ConfigService.CpuPowerPl2;
+      bool isAmd = OmenHardware.HasAmdCpu();
+      int amdPpt = ConfigService.AmdCpuPpt;
       int powerMode = ConfigService.PowerMode;
 
       System.Threading.ThreadPool.QueueUserWorkItem(_ => {
@@ -577,17 +589,8 @@ namespace OmenSuperHub.Services {
         Step("SetFanMode", () => OmenHardware.SetFanModeCompat(0x31));
         // ── 1.1 全局绑定参数 ──
         Step("GpuClockLimit", () => TrayService.SetGPUClockLimit(gpuClock));
-        Step("CpuPowerLimit", () => {
-          // ponytail: apply PL1 and PL2 independently from ConfigService.
-          int pl1 = ConfigService.CpuPowerPl1;
-          int pl2 = ConfigService.CpuPowerPl2;
-          if (cpuPwr == "max") Ok("CpuPowerLimit", OmenHardware.SetCpuPowerLimit(254, 254));
-          else if (cpuPwr == "null") { /* keep BIOS default */ }
-          else if (pl1 >= 10 && pl1 <= 254 && pl2 >= 10 && pl2 <= 254)
-            Ok("CpuPowerLimit", OmenHardware.SetCpuPowerLimit((byte)pl1, (byte)pl2));
-          else if (int.TryParse(cpuPwr?.Replace(" W", ""), out int cpuVal) && cpuVal >= 10 && cpuVal <= 254)
-            Ok("CpuPowerLimit", OmenHardware.SetCpuPowerLimit((byte)cpuVal, (byte)cpuVal));
-        });
+        Step("CpuPowerLimit", () => Check("CpuPowerLimit",
+          ApplyCpuPowerLimitValues(isAmd, amdPpt, cpuPwr, pl1, pl2)));
         // ponytail: TPP (ConcurrentTDP) — total power budget for CPU+GPU combined.
         // Without this, EC uses a conservative default budget → dual-stress (CPU+GPU)
         // throttles because each component fights for a share of a capped total.
@@ -599,29 +602,19 @@ namespace OmenSuperHub.Services {
         Step("GpuPowerState", () => OmenHardware.SetGpuPowerState(tgp, ppab, ConfigService.DState == 2 ? 2 : 1));
         Step("PowerModeOverlay", () => { var r = ApplyPowerModeOverlay(powerMode); if (r != null) failed.Add("PowerModeOverlay: " + r); });
 
-        // ponytail: 高级调教已删除；ApplyAdvanced 现仅写 AMD PPT 经 WMI。
+        // 高级调教：CPU 限制已在上方单步按 AMD PPT / 通用配置统一写入，这里只重放 CO。
         Step("Advanced", () => Check("Advanced", ApplyAdvanced()));
 
         // ── 风扇配置 ──
         Step("FanConfig", () => {
           string fc = ConfigService.FanControl;
           string ft = ConfigService.FanTable;
-          if (fc == "smart" || fc == "custom") {
-            // ponytail: scrap the redundant LoadFanConfig(silent.txt) before ApplyPresetCurve.
-            // ApplyPresetCurve clears CPUTempFanMap/GPUTempFanMap anyway, so the LoadFanConfig
-            // only stuffs cool/silent.txt into the maps for a few EMA ticks before being thrown
-            // away, skewing smart-fan startup. ApplyPresetCurve's internal GetDefaultPresetCurve
-            // already gives per-preset fallback when no custom_{preset}.txt exists.
-            FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
-            FanService.ApplyPresetCurve(ConfigService.Preset);
-          } else if (fc == null || !(fc.Contains(" RPM") || fc.EndsWith("%") || fc.Contains("max"))) {
-            // ponytail: 按 FanTable 选用全局曲线文件 —— cool/silent/balanced 三档平级。
-            // balanced.txt = G-Helper Balanced (主要给 GpuPriority 预设用)。
-            string table = ft == "cool" ? "cool.txt"
-                         : ft == "balanced" ? "balanced.txt"
-                         : "silent.txt";
-            FanService.LoadFanConfig(table);
-          }
+          FanCurveLoadPolicy.Execute(fc, ft,
+            table => FanService.LoadFanConfig(table),
+            () => {
+              FanService.InitSmartFanState(ConfigService.SmartFanEmaAlpha);
+              FanService.ApplyPresetCurve(ConfigService.Preset);
+            });
           // 固定/百分比/max 档只改配置；硬件下发由统一提交路径完成（保护期间取 max）。
           TrayService.ApplyFanSelection();
         });
@@ -655,8 +648,6 @@ namespace OmenSuperHub.Services {
             if (ConfigService.RefreshRate > 0)
               TrayService.ApplyRefreshRate(ConfigService.RefreshRate);
           });
-          // 风扇曲线 (自定义预设专属持久化)
-          Step("PresetFanCurve", () => FanService.ApplyPresetCurve(ConfigService.Preset));
         }
         } catch (Exception ex) {
           // 兜底:步骤体外任何抛出(含聚合器自身)不得吞掉任务完成 —— 否则 await 方永久悬挂
